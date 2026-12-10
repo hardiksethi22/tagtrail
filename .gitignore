@@ -9,6 +9,9 @@ worker/dist/
 worker/.pyinstaller-cache/
 worker/.browser-state/
 browser-artifacts/
+.idea/
+.opencode/
+.superpowers/
 __pycache__/
 *.py[cod]
 .DS_Store
