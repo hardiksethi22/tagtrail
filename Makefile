@@ -15,7 +15,7 @@ ifeq ($(origin SDKROOT), undefined)
     endif
 endif
 
-.PHONY: bootstrap project test test-worker test-swift build run-demo run package smoke-packaged sign-local sign-release icon clean
+.PHONY: bootstrap project test test-worker test-swift build run-demo run package smoke-packaged release-assets sign-local sign-release icon clean
 
 bootstrap:
 	"$(SCRIPTS)/bootstrap.sh"
@@ -50,6 +50,9 @@ package: project
 
 smoke-packaged:
 	"$(SCRIPTS)/smoke-packaged.sh"
+
+release-assets: package
+	"$(SCRIPTS)/package-release.sh"
 
 sign-local:
 	"$(SCRIPTS)/sign-local.sh" "$(ROOT)/.build/TagTrail.app"

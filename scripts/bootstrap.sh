@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 
-REQUIRED_SWIFT="6.4.2"
-REQUIRED_XCODEGEN="2.46.0"
-REQUIRED_UV="0.13.7"
+MIN_SWIFT="6.0"
+MIN_XCODEGEN="2.46.0"
+MIN_UV="0.13.0"
 REQUIRED_PYTHON="3.12"
 status=0
 
@@ -15,32 +15,43 @@ fail() {
     status=1
 }
 
+version_ge() {
+    local actual="$1" minimum="$2"
+    [[ "$(printf '%s\n%s\n' "$minimum" "$actual" | sort -V | head -1)" == "$minimum" ]]
+}
+
 [[ "$(uname -s)" == "Darwin" ]] || { echo "error: bootstrap is supported on macOS only." >&2; exit 1; }
 
 if command -v swift >/dev/null 2>&1; then
     swift_version="$(swift --version 2>&1 | sed -nE 's/.*Apple Swift version ([0-9.]+).*/\1/p' | head -1)"
-    [[ "$swift_version" == "$REQUIRED_SWIFT" ]] || fail "Swift $REQUIRED_SWIFT is required; found ${swift_version:-unknown}."
+    if [[ -z "$swift_version" ]] || ! version_ge "$swift_version" "$MIN_SWIFT"; then
+        fail "Swift >= $MIN_SWIFT is required; found ${swift_version:-unknown}."
+    fi
 else
-    fail "Swift $REQUIRED_SWIFT is required (Command Line Tools or Xcode)."
+    fail "Swift >= $MIN_SWIFT is required (Command Line Tools or Xcode)."
 fi
 xcode-select -p >/dev/null 2>&1 || fail "no Apple developer directory is selected (xcode-select -p)."
 
 XCODEGEN="${XCODEGEN:-$(command -v xcodegen || true)}"
 [[ -n "$XCODEGEN" || ! -x /opt/homebrew/bin/xcodegen ]] || XCODEGEN=/opt/homebrew/bin/xcodegen
 if [[ -z "$XCODEGEN" ]]; then
-    fail "XcodeGen $REQUIRED_XCODEGEN is required."
+    fail "XcodeGen >= $MIN_XCODEGEN is required."
 else
     xcodegen_version="$("$XCODEGEN" --version | sed -E 's/^Version: //')"
-    [[ "$xcodegen_version" == "$REQUIRED_XCODEGEN" ]] || fail "XcodeGen $REQUIRED_XCODEGEN is required; found $xcodegen_version at $XCODEGEN."
+    if ! version_ge "$xcodegen_version" "$MIN_XCODEGEN"; then
+        fail "XcodeGen >= $MIN_XCODEGEN is required; found $xcodegen_version at $XCODEGEN."
+    fi
 fi
 
 UV="${UV:-$(command -v uv || true)}"
 [[ -n "$UV" || ! -x "$HOME/.local/bin/uv" ]] || UV="$HOME/.local/bin/uv"
 if [[ -z "$UV" ]]; then
-    fail "uv $REQUIRED_UV is required; install it for this user."
+    fail "uv >= $MIN_UV is required; install it for this user."
 else
     uv_version="$("$UV" --version | awk '{print $2}')"
-    [[ "$uv_version" == "$REQUIRED_UV" ]] || fail "uv $REQUIRED_UV is required; found $uv_version at $UV."
+    if ! version_ge "$uv_version" "$MIN_UV"; then
+        fail "uv >= $MIN_UV is required; found $uv_version at $UV."
+    fi
 fi
 
 if [[ "$status" -ne 0 ]]; then
@@ -53,8 +64,8 @@ fi
 export XCODEGEN
 "$ROOT/scripts/generate-project.sh"
 
-# Native TLS uses the macOS trust store; certificate verification stays enabled.
-export UV_NATIVE_TLS=true
+# System TLS uses the macOS trust store; certificate verification stays enabled.
+export UV_SYSTEM_CERTS=true
 export UV_PYTHON_INSTALL_DIR="$ROOT/worker/.python"
 export UV_CACHE_DIR="$ROOT/worker/.uv-cache"
 
@@ -83,4 +94,4 @@ case "$base_prefix/" in
 esac
 "$UV" pip sync --python "$VENV/bin/python" worker/requirements.lock
 
-echo "Bootstrap complete: Swift $REQUIRED_SWIFT, XcodeGen $REQUIRED_XCODEGEN, uv $REQUIRED_UV, project-local Python $python_version."
+echo "Bootstrap complete: Swift $swift_version, XcodeGen $xcodegen_version, uv $uv_version, project-local Python $python_version."

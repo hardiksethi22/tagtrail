@@ -7,7 +7,7 @@ cd "$ROOT"
 # Select compatible SDK if needed
 source "$ROOT/scripts/sdk-env.sh"
 
-BUILD_DIR="$(swift build --show-bin-path)"
+BUILD_DIR="$(swift build --disable-sandbox --show-bin-path)"
 OBJ_DIR="$BUILD_DIR/../tmp_appservice_checks"
 mkdir -p "$OBJ_DIR"
 

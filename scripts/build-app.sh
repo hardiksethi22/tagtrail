@@ -17,8 +17,16 @@ case "$CONFIGURATION" in
     *) echo "usage: build-app.sh [release|debug]" >&2; exit 2 ;;
 esac
 
-swift build --configuration "$CONFIGURATION" --product TagTrail
-BIN_DIR="$(swift build --configuration "$CONFIGURATION" --show-bin-path)"
+# Command Line Tools' sandboxed manifest compile cannot write its temporary
+# vfs overlay, so `swift build` fails with "Invalid manifest". Skip sandboxing
+# only for CLT builds; Xcode and CI keep SwiftPM's default.
+SWIFT_FLAGS=(--configuration "$CONFIGURATION")
+if [[ "$(xcode-select -p 2>/dev/null)" == "/Library/Developer/CommandLineTools" ]]; then
+    SWIFT_FLAGS+=(--disable-sandbox)
+fi
+
+swift build "${SWIFT_FLAGS[@]}" --product TagTrail
+BIN_DIR="$(swift build "${SWIFT_FLAGS[@]}" --show-bin-path)"
 EXECUTABLE="$BIN_DIR/TagTrail"
 if [[ ! -x "$EXECUTABLE" ]]; then
     echo "error: SwiftPM did not produce executable: $EXECUTABLE" >&2
