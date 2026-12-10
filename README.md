@@ -22,7 +22,7 @@ xattr -dr com.apple.quarantine /Applications/TagTrail.app
 - **Evidence-preserving SQLite history:** Stores unique sightings locally in `~/Library/Application Support/TagTrail/tagtrail.sqlite` (`0600`), keeping provider coordinates, ingestion timestamps, and unknown timestamps unfabricated. Semantic place labels and optional reverse-geocoded addresses stay separate from raw sighting evidence.
 - **Strict Keychain credential boundary:** Account tokens, FCM state, and decryption keys live in macOS Keychain and are delivered to the isolated Python worker exclusively over stdin pipes (`vendor/GoogleFindMyTools/Auth/token_cache.py` runs memory-only inside TagTrail worker invocations).
 - **Controlled polling:** Enforces a shared 60-second account cooldown across manual and scheduled polls while awake and connected.
-- **Raw CSV export (`⇧⌘E`):** Streams all unique observations for a tracker directly from SQLite with ISO-8601 UTC timestamps and spreadsheet formula sanitization.
+- **Raw CSV export (`⌘E`):** Streams all unique observations for a tracker directly from SQLite with ISO-8601 UTC timestamps and spreadsheet formula sanitization.
 
 ## Browser & ChromeDriver Setup (Optional Live Sign-In)
 

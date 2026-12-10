@@ -16,19 +16,19 @@ This report records only verified execution output and explicitly separates unve
 ### `make test` (`scripts/test-all.sh`)
 `XCTest` is unavailable under standalone Command Line Tools (`note: XCTest is unavailable in this toolchain; running CoreChecks instead. XCTest has not passed.`), so the portable runners executed:
 - **`CoreChecks`:** `PASS core database/validity/identity/display/CSV/settings/geocode/mapping/retention`
-  - Benchmark: `PERFORMANCE 10000 ingestion=0.695988125 seconds indexed100=0.000756875 seconds`
-- **`scripts/test-app-services.sh` (`AppServiceChecks`):** `PASS TagTrail AppServiceChecks: 20 service tests`, including:
+  - Benchmark: `PERFORMANCE 10000 ingestion=0.351834333 seconds indexed100=0.000368208 seconds`
+- **`scripts/test-app-services.sh` (`AppServiceChecks`):** `PASS TagTrail AppServiceChecks: 24 service tests`, including:
   - Demo clock anchoring and SQLite isolation from live profiles
   - Persistent 60s account poll cooldown across coordinator restarts
   - Credential-lock pause and per-device unsupported scoping
   - Offline geocode label resolution, grid/locale cache lookup, negative cache backoff, and preloaded cache hydration
   - Credential validation, Keychain/stdin pipe secret boundaries, worker NDJSON contract, EOF/timeout/cancellation bounds
-  - Multiple semantic place mappings per tracker, search filtering, initial live-device auto-tracking selection, ChromeDriver major-version compatibility parsing, and empty-window `latestObservation` preservation
+  - Multiple semantic place mappings per tracker, search filtering, initial live-device auto-tracking selection, ChromeDriver major-version compatibility parsing, `.app` bundle/directory validation, Demo-to-Google sign-in cancel/error workspace preservation, rapid history window switching, retention confirmation predicate, and empty-window `latestObservation` preservation
 - **Native binary smoke harness (`scripts/smoke_app.py`):**
   - `PASS TagTrail self-test`
   - `PASS TagTrail smoke-demo`
 - **Python worker suite (`scripts/test-worker.sh`):**
-  - `Ran 31 tests in 11.735s` — `OK` (`test_browser.py`, `test_packaging.py`, `test_worker.py`).
+  - `Ran 31 tests in 3.825s` — `OK` (`test_browser.py`, `test_packaging.py`, `test_worker.py`).
 
 ### Standalone Packaging & Release Assets (`make package && make smoke-packaged && make release-assets`)
 - **Mach-O deployment target check (`scripts/check-macos-minimum.py`):** `Verified 59 Mach-O files require no newer than macOS 14.0.`
@@ -40,8 +40,8 @@ This report records only verified execution output and explicitly separates unve
   - `PASS TagTrail smoke-demo`
   - `PASS relocated app path with spaces`
 - **Generated distribution artifacts (`dist/`):**
-  - `TagTrail-0.2.0-macos-arm64.dmg` (36M, SHA-256 `76cc79fa586200f88c3f981a8317cd988ad3291a3faefdf71bb4f81e569dc4e7`)
-  - `TagTrail-0.2.0-macos-arm64.zip` (33M, SHA-256 `e0a4a899c056a53ba07d076e9479d39f6228ed3582fcddd08ebde07d2cade523`)
+  - `TagTrail-0.2.0-macos-arm64.dmg` (SHA-256 `ca93ea53a310258ddf70d1f1de8d0953469926d2f0407e9c4ef2f4afd6cd17e2`)
+  - `TagTrail-0.2.0-macos-arm64.zip` (SHA-256 `d39fcd2767d979d7c7c98c94db16c890117e614997bcce3db4921deeb383e956`)
   - `SHA256SUMS.txt`
 
 ### Desktop GUI Window & Website Checks

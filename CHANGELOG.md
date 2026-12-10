@@ -14,7 +14,7 @@ All notable changes to TagTrail are documented in this file.
 - Bundled upstream `vendor/GoogleFindMyTools` source directly in git (preserving the `Auth/token_cache.py` memory-only token patch and GPLv3 `LICENSE`) and added `Assets/TagTrail.icns`.
 
 ### Added
-- Native macOS **Tracker** and **Export** menu bar commands (`⌘R`, `⇧⌘E`, `⌘0`, `⌘,`).
+- Native macOS **Tracker** and **Export** menu bar commands (`⌘R`, `⌘E`, `⌘0`, `⌘L`, `⌘,`).
 - Standalone release packaging target (`make release-assets`) producing `.dmg`, `.zip`, and `SHA256SUMS.txt`.
 - Static landing & download site (`website/`) and GitHub Actions workflows for CI, tagged releases, and GitHub Pages.
 - Portable app service tests for initial live tracking selection, ChromeDriver version mismatch detection, preloaded geocode caching, multi-place semantic labels/search filtering, and empty-window recovery (`20` tests total).

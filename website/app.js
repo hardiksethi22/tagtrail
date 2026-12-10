@@ -116,12 +116,18 @@
     });
 
     // Render feed list
-    feedList.innerHTML = "";
+    feedList.textContent = "";
     items.forEach((item) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "feed-row" + (item.id === selectedId ? " is-selected" : "");
-      btn.innerHTML = `<span class="feed-row-title">${item.label}</span><span class="feed-row-time">${item.rel}</span>`;
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "feed-row-title";
+      titleSpan.textContent = item.label;
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "feed-row-time";
+      timeSpan.textContent = item.rel;
+      btn.append(titleSpan, timeSpan);
       btn.addEventListener("click", () => {
         selectedId = item.id;
         render();
@@ -130,18 +136,32 @@
     });
 
     const selected = items.find((i) => i.id === selectedId);
+    inspector.textContent = "";
     if (selected) {
-      inspector.innerHTML = `
-        <h4>${selected.label}</h4>
-        <div class="inspector-kv">
-          <span>Coordinates</span><code>${selected.coords}</code>
-          <span>Reported</span><span>${selected.abs}</span>
-          <span>Accuracy</span><span>${selected.acc}</span>
-          <span>Provenance</span><span>${selected.prov}</span>
-        </div>
-      `;
+      const heading = document.createElement("h4");
+      heading.textContent = selected.label;
+      const kv = document.createElement("div");
+      kv.className = "inspector-kv";
+      const rows = [
+        ["Coordinates", selected.coords, true],
+        ["Reported", selected.abs, false],
+        ["Accuracy", selected.acc, false],
+        ["Provenance", selected.prov, false]
+      ];
+      rows.forEach(([label, val, mono]) => {
+        const keyEl = document.createElement("span");
+        keyEl.textContent = label;
+        const valEl = document.createElement(mono ? "code" : "span");
+        valEl.textContent = val;
+        kv.append(keyEl, valEl);
+      });
+      inspector.append(heading, kv);
     } else {
-      inspector.innerHTML = `<p style="margin:0;color:#708095">No sightings in this window.</p>`;
+      const empty = document.createElement("p");
+      empty.style.margin = "0";
+      empty.style.color = "var(--text-muted)";
+      empty.textContent = "No sightings in this window.";
+      inspector.appendChild(empty);
     }
   }
 
@@ -171,29 +191,45 @@
 
   render();
 
+  function isSafeGitHubAssetUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return false;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:") return false;
+      const host = parsed.hostname.toLowerCase();
+      return host === "github.com" || host === "objects.githubusercontent.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com");
+    } catch {
+      return false;
+    }
+  }
+
   // Resolve latest GitHub Release download links dynamically
   fetch("https://api.github.com/repos/hardiksethi22/tagtrail/releases/latest")
     .then((res) => (res.ok ? res.json() : null))
     .then((release) => {
       if (!release || !Array.isArray(release.assets)) return;
-      const dmg = release.assets.find((a) => a.name.endsWith(".dmg"));
-      const zip = release.assets.find((a) => a.name.endsWith(".zip"));
-      if (dmg) {
+      const dmg = release.assets.find((a) => typeof a?.name === "string" && a.name.endsWith(".dmg"));
+      const zip = release.assets.find((a) => typeof a?.name === "string" && a.name.endsWith(".zip"));
+      if (dmg && isSafeGitHubAssetUrl(dmg.browser_download_url)) {
         document.querySelectorAll("[data-download-dmg]").forEach((el) => {
           el.href = dmg.browser_download_url;
         });
         const label = document.querySelector("[data-download-label]");
-        if (label && release.tag_name) {
+        if (label && typeof release.tag_name === "string") {
           label.textContent = `Download ${release.tag_name} (.dmg)`;
         }
+        const dmgCode = document.querySelector("[data-dmg-filename]");
+        if (dmgCode) {
+          dmgCode.textContent = dmg.name;
+        }
       }
-      if (zip) {
+      if (zip && isSafeGitHubAssetUrl(zip.browser_download_url)) {
         document.querySelectorAll("[data-download-zip]").forEach((el) => {
           el.href = zip.browser_download_url;
         });
       }
       const meta = document.querySelector("[data-release-meta]");
-      if (meta && release.tag_name) {
+      if (meta && typeof release.tag_name === "string") {
         meta.textContent = `${release.tag_name} · macOS 14+ (Apple Silicon) · Ad-hoc signed · Open source`;
       }
     })
