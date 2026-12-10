@@ -1,96 +1,61 @@
 # TagTrail
 
-A native macOS menu bar recorder for available sightings from authorized
-Google Find Hub trackers. SwiftUI/AppKit, MapKit, Swift-owned SQLite, macOS
-Keychain, and a pinned Python integration worker. macOS 14 is the deployment
-target; consult `VERIFICATION.md` for tested OS/architecture coverage.
+TagTrail is a native macOS 14+ desktop app that polls available sightings from your authorized Google Find Hub trackers and records them into an encrypted-keychain / local-SQLite breadcrumb timeline.
 
-This repository was created under `mcps/TagTrail`, preserving sibling projects.
+## Download & Install (macOS arm64)
 
-## Commands
+1. Download `TagTrail-0.2.0-macos-arm64.dmg` (or `.zip`) from the [GitHub Releases](https://github.com/hardiksethi22/tagtrail/releases/latest) page or [project website](https://hardiksethi22.github.io/tagtrail/).
+2. Drag **TagTrail.app** into `/Applications`.
+3. Because public builds are **ad-hoc signed** (not notarized with an Apple Developer ID), macOS Gatekeeper flags the first launch. Right-click **TagTrail.app** in `/Applications` and choose **Open** (or allow it in **System Settings → Privacy & Security**), or run:
 
 ```sh
-cd TagTrail
-make bootstrap
-make test
-make build
-make run-demo
-make run
-make package
-make smoke-packaged
+xattr -dr com.apple.quarantine /Applications/TagTrail.app
 ```
 
-Bootstrap diagnoses prerequisites and prepares project-local tools and the
-generated Xcode project. Build produces a local native application. Packaging
-freezes and bundles the worker; packaged smoke checks are separate from source
-tests. Full Xcode is necessary for `xcodebuild` and Xcode UI tests; Command Line
-Tools support the SwiftPM fallback. No root access or system security changes
-are required. The scripts identify actual artifact paths and missing tools.
+4. Launch **TagTrail** from Applications or Spotlight:
+   - Choose **Try Demo Workspace** to explore synthetic tracker sightings immediately with no account required.
+   - Or choose **Connect Google Find Hub** to sign in via browser setup or import an existing `GoogleFindMyTools` `Auth/secrets.json` bundle.
 
-Use **Try Demo** to explore synthetic, clock-relative sightings without a
-Google account. Demo is visibly labeled and separate from live history. Map
-tiles can require network access even though fixture history is local.
+## Features
 
-## Live connection
+- **Native windowed macOS workspace:** Three-column `NavigationSplitView` + inspector with interactive MapKit breadcrumb trails, accuracy overlays, time-window filters (`1h`, `24h`, `7d`, `All`), search, grouped vs. raw timeline views, semantic place labels, and native **Settings** (`⌘,`).
+- **Evidence-preserving SQLite history:** Stores unique sightings locally in `~/Library/Application Support/TagTrail/tagtrail.sqlite` (`0600`), keeping provider coordinates, ingestion timestamps, and unknown timestamps unfabricated. Semantic place labels and optional reverse-geocoded addresses stay separate from raw sighting evidence.
+- **Strict Keychain credential boundary:** Account tokens, FCM state, and decryption keys live in macOS Keychain and are delivered to the isolated Python worker exclusively over stdin pipes (`vendor/GoogleFindMyTools/Auth/token_cache.py` runs memory-only inside TagTrail worker invocations).
+- **Controlled polling:** Enforces a shared 60-second account cooldown across manual and scheduled polls while awake and connected.
+- **Raw CSV export (`⇧⌘E`):** Streams all unique observations for a tracker directly from SQLite with ISO-8601 UTC timestamps and spreadsheet formula sanitization.
 
-Read `UPSTREAM_INTEGRATION.md` before connecting. Use only an authorized
-account and devices. The upstream-supported browser procedure and export
-format are not generic OAuth and may need browser prerequisites and account
-challenges. Do not paste credentials into a conversation.
+## Browser & ChromeDriver Setup (Optional Live Sign-In)
 
-Import a complete upstream credential export using the app's native file
-picker. The parent validates the bundle and persists it to Keychain. The
-original import file remains sensitive and is not automatically deleted.
-The inspected upstream cache/export is `Auth/secrets.json` in the user's
-GoogleFindMyTools checkout. A complete import includes `username`, `aas_token`,
-an `owner_key` or `shared_key`, and full `fcm_credentials`: GCM registration,
-matching P256 ECE keys, registration token, and installation/refresh tokens.
-A lone access token is insufficient. Exact validation rules are documented
-in `worker/README.md`.
+If you sign in interactively rather than importing `Auth/secrets.json`, TagTrail checks for a supported Chromium browser (Chrome, Brave, Chromium, Canary, or Edge) and a matching `chromedriver` executable (via `PATH` or common `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` locations):
 
-The explicit browser helper requires installed visible Chrome and a matching,
-user-supplied ChromeDriver; it does not download a driver or replace real
-account/2FA challenges. Its `authenticate` request uses a five-minute deadline
-and an explicit `browser_helper` configuration. See **Explicit local browser
-helper** in `worker/README.md` for the exact local invocation. Do not run it
-with an ordinary shell transcript: credential-update stdout is secret-bearing
-and must be captured by a trusted parent for Keychain persistence, not logged.
-The helper keeps one permission-restricted sign-in profile under its data
-directory so the Google session is remembered between attempts, reuses the
-user's existing browser session when macOS privacy settings allow, and is not
-a disk-free authentication flow. Delete the `browser-artifacts` folder there
-to sign the helper out.
+```sh
+brew install --cask chromedriver
+xattr -d com.apple.quarantine "$(command -v chromedriver)"
+```
 
-Select the first tracker to enable scheduled collection; other devices require
-explicit enabling. Live discovery and decryption remain unverified until
-tested with an authorized real account.
+Ensure `chromedriver --version` matches the major version of your browser (`Settings` / `Browser Setup` surfaces any version mismatch directly).
 
-## History and interpretation
+## Build from Source
 
-The default window is 24 hours and retention 90 days. Auto-poll targets are
-Off, 5, 15, 30, or 60 minutes, with account-level pacing. The application must
-be running and the Mac awake and connected. Poll success, provider report
-time, and new local ingestion are distinct.
+TagTrail builds with Xcode or standalone Apple Command Line Tools (`Swift 6+`, `xcodegen >= 2.46.0`, `uv >= 0.13.0`):
 
-Raw unique observations are preserved. Simplification affects display only;
-CSV always uses raw observations. Coordinates and accuracy are never invented
-for semantic-only reports. Map connectors describe observation order, not
-the actual traveled route. Optional user mappings are approximate annotations.
+```sh
+make bootstrap        # Check tools, generate Xcode project, create worker/.venv
+make test             # Run Swift checks, 20 app-service checks, smoke runs, and 31 worker tests
+make run-demo         # Launch windowed app in isolated synthetic Demo Mode
+make run              # Build and launch local desktop app bundle
+make package          # Build standalone ad-hoc-signed TagTrail.app in dist/TagTrail-arm64/
+make smoke-packaged   # Verify relocated bundle in paths with Unicode and spaces
+make release-assets   # Build .dmg, .zip, and SHA256SUMS.txt in dist/
+```
 
-Local data belongs under the user's Application Support/TagTrail directory.
-Demo and live use distinct files. Credentials are stored in a dedicated
-TagTrail Keychain service, not SQLite. Do not move a live database to iCloud
-Drive or network/shared storage. SQLite history is not application-level
-encrypted; see `SECURITY.md`.
+When using standalone Command Line Tools without Xcode installed, `Makefile` and `scripts/sdk-env.sh` select `MacOSX26.5.sdk` (or a non-`StateMacro` SDK) when available and pass `--disable-sandbox` to SwiftPM builds.
 
-## Reset and recovery
+## Documentation & Scope
 
-Disconnect removes the connection credentials while retaining local history.
-Delete history separately using the confirmed Settings action. Avoid editing
-SQLite while the app runs. Preserve imported credentials privately if needed
-for recovery; a locked/denied Keychain requires local user action.
-
-Read `ARCHITECTURE.md` for the ownership and observation-integrity decisions,
-`KNOWN_LIMITATIONS.md` for scope and blockers, and `VERIFICATION.md` for evidence.
-Third-party code and distribution require license review; see the notices and
-the preserved upstream license.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Data model, SQLite schema, Keychain boundary, and Demo Mode isolation.
+- [SECURITY.md](SECURITY.md) — Threat boundaries and credential redaction rules.
+- [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) — Current scope boundaries (experimental live Google account verification, Apple Silicon binaries, ad-hoc signing).
+- [UPSTREAM_INTEGRATION.md](UPSTREAM_INTEGRATION.md) — Pinned `GoogleFindMyTools` commit (`660be5395702ff7f1a6174f4ec4c865a57c7b527`) and GNU GPLv3 notices.
+- [VERIFICATION.md](VERIFICATION.md) — Recorded verification runs and exact toolchain coverage.
+- [CHANGELOG.md](CHANGELOG.md) — Release history.
