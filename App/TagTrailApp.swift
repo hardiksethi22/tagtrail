@@ -1,70 +1,62 @@
 import AppKit
 import Darwin
 import SwiftUI
-import UniformTypeIdentifiers
 import TagTrailCore
 
 @main
 struct TagTrailApp: App {
     @NSApplicationDelegateAdaptor(TagTrailAppDelegate.self) private var appDelegate
-    @StateObject private var model: AppModel
-    @Environment(\.openWindow) private var openWindow
+    @State private var model: AppModel
 
     init() {
         let smokeTest = ProcessInfo.processInfo.arguments.contains("--smoke-demo")
         let selfTest = ProcessInfo.processInfo.arguments.contains("--self-test")
         if smokeTest || selfTest { Self.runSmokeTestAndExit(selfTest: selfTest) }
-        _model = StateObject(wrappedValue: AppModel())
+        _model = State(wrappedValue: AppModel())
     }
 
     var body: some Scene {
-        MenuBarExtra {
-            PopoverView()
-                .environmentObject(model)
-                .frame(width: 440, height: 610)
-        } label: {
-            // ponytail: no TimelineView here — a periodic label inside
-            // MenuBarExtra drives an AppKit status-item relayout loop
-            // (setImage -> _adjustLength -> layout -> new image -> ...) that
-            // burns a core and gigabytes of CoreUI rendition caches. Fixed
-            // width keeps _adjustLength convergent; title refreshes when the
-            // model publishes. Add a 60s timer in AppModel if staleness matters.
-            HStack(spacing: 4) {
-                Image(systemName: "mappin.and.ellipse")
-                Text(model.menuBarTitle)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(width: 150, alignment: .leading)
-            }
-            .accessibilityLabel(model.menuBarAccessibilityLabel)
+        WindowGroup("TagTrail", id: "main") {
+            RootContentView()
+                .environment(model)
+                .frame(minWidth: 880, minHeight: 580)
         }
-        .menuBarExtraStyle(.window)
-
-        Window("Trail Map", id: "full-map") {
-            FullMapWindow()
-                .environmentObject(model)
-                .frame(minWidth: 760, minHeight: 540)
-        }
-        .defaultSize(width: 980, height: 680)
-
-        Window("TagTrail Settings", id: "settings") {
-            SettingsWindow()
-                .environmentObject(model)
-                .frame(minWidth: 560, minHeight: 560)
-        }
-        .defaultSize(width: 640, height: 700)
+        .defaultSize(width: 1180, height: 760)
+        .windowResizability(.contentMinSize)
         .commands {
-            CommandGroup(replacing: .appInfo) {}
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("TagTrail") {
-                Button("Full Map") { openWindow(id: "full-map") }
-                    .keyboardShortcut("m", modifiers: [.command, .option])
-                Button("Settings…") { openWindow(id: "settings") }
-                    .keyboardShortcut(",", modifiers: .command)
-                Divider()
-                Button("Quit TagTrail") { NSApplication.shared.terminate(nil) }
-                    .keyboardShortcut("q", modifiers: .command)
+            CommandGroup(after: .saveItem) {
+                Button("Export CSV…") { model.exportCSV() }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .disabled(!model.canExportOrPoll)
             }
+            CommandMenu("Tracker") {
+                Button("Poll Now") { model.startPollNow() }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!model.canExportOrPoll || model.isBusy || model.cooldownRemainingSeconds > 0)
+
+                Button("Fit Trail to Sightings") { model.requestMapFit() }
+                    .keyboardShortcut("0", modifiers: .command)
+                    .disabled(!model.onboardingComplete)
+
+                Button("Focus Selected Sighting") { model.focusSelectedSighting() }
+                    .keyboardShortcut("l", modifiers: .command)
+                    .disabled(model.selectedSighting == nil)
+
+                Divider()
+
+                ForEach(HistoryWindow.allCases) { window in
+                    Button("Window: \(window.rawValue)") {
+                        model.setHistoryWindow(window)
+                    }
+                    .disabled(!model.onboardingComplete)
+                }
+            }
+        }
+
+        Settings {
+            SettingsView()
+                .environment(model)
         }
     }
 
@@ -102,7 +94,12 @@ struct TagTrailApp: App {
 
 final class TagTrailAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 }
 

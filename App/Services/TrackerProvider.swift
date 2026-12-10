@@ -31,6 +31,12 @@ struct BrowserAuthentication: Sendable {
 /// Locates an already-installed Chromium-based browser and a user-supplied
 /// ChromeDriver. TagTrail never downloads or installs either.
 enum BrowserLocator {
+    enum DriverCompatibility: Equatable, Sendable {
+        case matched(Int)
+        case mismatch(browser: Int, driver: Int)
+        case unknown
+    }
+
     /// Known Chromium-family app bundles, most Google-compatible first.
     private static let browserCandidates: [(name: String, path: String)] = [
         ("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
@@ -56,30 +62,98 @@ enum BrowserLocator {
     }
 
     static func detectedBrowserName() -> String? {
-        guard let url = detectBrowser() else { return nil }
-        return browserCandidates.first { URL(fileURLWithPath: $0.path) == url }?.name
+        browserName(for: detectBrowser())
     }
 
-    /// First executable ChromeDriver found on common paths, if any.
-    static func detectDriver() -> URL? {
-        driverCandidates
+    static func browserName(for browserURL: URL?) -> String? {
+        guard let browserURL else { return nil }
+        if let matched = browserCandidates.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL == browserURL.standardizedFileURL }) {
+            return matched.name
+        }
+        return browserURL.lastPathComponent
+    }
+
+    /// First executable ChromeDriver found on common paths or PATH, if any.
+    static func detectDriver(searchPaths: [String]? = nil) -> URL? {
+        let pathEntries = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+            .split(separator: ":")
+            .map { String($0) + "/chromedriver" }
+        let candidates = searchPaths ?? (driverCandidates + pathEntries)
+        return candidates
             .map { URL(fileURLWithPath: $0) }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
     /// Chromium major version, used to explain ChromeDriver mismatches.
-    static func browserMajorVersion() -> Int? {
-        guard let browser = detectBrowser() else { return nil }
+    static func browserMajorVersion(for browserURL: URL? = detectBrowser()) -> Int? {
+        guard let browser = browserURL else { return nil }
         let info = browser
             .deletingLastPathComponent() // MacOS
             .deletingLastPathComponent() // Contents
             .appendingPathComponent("Info.plist")
         guard let data = try? Data(contentsOf: info),
               let raw = try? PropertyListSerialization.propertyList(from: data, format: nil),
-              let plist = raw as? [String: Any],
-              let version = plist["CFBundleShortVersionString"] as? String,
-              let major = Int(version.split(separator: ".").first ?? "") else { return nil }
-        return major
+              let plist = raw as? [String: Any] else { return nil }
+        if let short = plist["CFBundleShortVersionString"] as? String,
+           let major = parseMajorVersion(from: short), major >= 70 {
+            return major
+        }
+        if let version = plist["CFBundleVersion"] as? String,
+           let major = parseMajorVersion(from: version), major >= 70 {
+            return major
+        }
+        if let short = plist["CFBundleShortVersionString"] as? String {
+            return parseMajorVersion(from: short)
+        }
+        return nil
+    }
+
+    /// Queries `<driver> --version` to obtain ChromeDriver's Chromium major version.
+    static func driverMajorVersion(for driverURL: URL) -> Int? {
+        guard FileManager.default.isExecutableFile(atPath: driverURL.path) else { return nil }
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = driverURL
+        process.arguments = ["--version"]
+        process.standardOutput = output
+        process.standardError = Pipe()
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while process.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if process.isRunning {
+            process.terminate()
+            return nil
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        guard process.terminationStatus == 0,
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return parseMajorVersion(from: text)
+    }
+
+    static func parseMajorVersion(from raw: String) -> Int? {
+        for token in raw.split(whereSeparator: { $0.isWhitespace }) {
+            let parts = token.split(separator: ".")
+            if parts.count >= 2, let major = Int(parts[0]), major > 0 {
+                return major
+            }
+        }
+        return nil
+    }
+
+    static func driverCompatibility(browserMajor: Int?, driverMajor: Int?) -> DriverCompatibility {
+        guard let browserMajor, let driverMajor else { return .unknown }
+        return browserMajor == driverMajor ? .matched(browserMajor) : .mismatch(browser: browserMajor, driver: driverMajor)
+    }
+
+    static func compatibility(browser: URL?, driver: URL?) -> DriverCompatibility {
+        guard let driver else { return .unknown }
+        return driverCompatibility(browserMajor: browserMajorVersion(for: browser), driverMajor: driverMajorVersion(for: driver))
     }
 }
 

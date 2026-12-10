@@ -334,6 +334,87 @@ final class ServiceTests: XCTestCase {
         try ProtocolFixtureChecks.run(url: url)
     }
 
+    func testInitialLiveTrackingEnablesFirstDeviceOnlyWhenNoPriorDevicesExist() {
+        let existing = TrackerDevice(id: "google-old", profileID: "google-profile", canonicID: "old",
+                                     name: "Old", network: "google", trackingEnabled: false)
+        XCTAssertTrue(AppModel.initialTrackingEnabled(existingDevices: [], discoveredIndex: 0))
+        XCTAssertFalse(AppModel.initialTrackingEnabled(existingDevices: [], discoveredIndex: 1))
+        XCTAssertFalse(AppModel.initialTrackingEnabled(existingDevices: [existing], discoveredIndex: 0))
+    }
+
+    func testBrowserLocatorParsesMajorVersionsAndDetectsMismatch() {
+        XCTAssertEqual(BrowserLocator.parseMajorVersion(from: "ChromeDriver 134.0.6998.165 (hash)"), 134)
+        XCTAssertEqual(BrowserLocator.parseMajorVersion(from: "135.0.7049.42"), 135)
+        XCTAssertNil(BrowserLocator.parseMajorVersion(from: "unknown"))
+        XCTAssertEqual(BrowserLocator.driverCompatibility(browserMajor: 134, driverMajor: 134), .matched(134))
+        XCTAssertEqual(BrowserLocator.driverCompatibility(browserMajor: 135, driverMajor: 134), .mismatch(browser: 135, driver: 134))
+        XCTAssertEqual(BrowserLocator.driverCompatibility(browserMajor: nil, driverMajor: 134), .unknown)
+    }
+
+    func testCachedGeocodesPreloadWithoutNetworkCalls() async throws {
+        let (database, device) = try await makeDevice()
+        let resolvedSighting = Sighting(id: "geo-resolved", deviceID: device.id, kind: .geographic,
+                                        latitude: 37.7749, longitude: -122.4194,
+                                        timestampProvenance: "provider", ingestedAtMS: 100, source: "fixture")
+        let negativeSighting = Sighting(id: "geo-negative", deviceID: device.id, kind: .geographic,
+                                        latitude: 37.8000, longitude: -122.4000,
+                                        timestampProvenance: "provider", ingestedAtMS: 200, source: "fixture")
+        try await database.saveGeocode(
+            key: GeocodingService.cacheKey(latitude: 37.7749, longitude: -122.4194),
+            locale: "en_US", shortLabel: "Market St", fullAddress: "Market St, San Francisco",
+            status: "resolved", attempts: 1, nextRetryMS: nil, resolvedMS: 100
+        )
+        try await database.saveGeocode(
+            key: GeocodingService.cacheKey(latitude: 37.8000, longitude: -122.4000),
+            locale: "en_US", shortLabel: nil, fullAddress: nil,
+            status: "no-result", attempts: 1, nextRetryMS: 999_999, resolvedMS: nil
+        )
+        let loaded = await AppModel.loadCachedAddresses(
+            for: [resolvedSighting, negativeSighting],
+            database: database,
+            localeIdentifier: "en_US"
+        )
+        XCTAssertEqual(loaded["geo-resolved"], "Market St")
+        XCTAssertNil(loaded["geo-negative"])
+    }
+
+    @MainActor
+    func testMultiSemanticPlacesAndSearchFilteringPreserveDistinctLabels() async throws {
+        let model = AppModel(clock: TestClock(now: epoch), supportDirectory: directory, restoreSessionOnLaunch: false)
+        await model.enterDemo()
+        await model.saveSemanticPlace(label: "Home", coordinate: "37.7749, -122.4194")
+        await model.saveSemanticPlace(label: "Office", coordinate: "37.7897, -122.4014")
+        XCTAssertEqual(model.semanticPlaces.count, 2)
+        XCTAssertEqual(Set(model.semanticPlaces.map(\.label)), Set(["Home", "Office"]))
+        let homeID = AppModel.semanticPlaceID(deviceID: "d", label: "Home")
+        let officeID = AppModel.semanticPlaceID(deviceID: "d", label: "Office")
+        XCTAssertFalse(homeID == officeID)
+
+        model.setSearchQuery("Sutro")
+        let matches = model.filteredGroups
+        XCTAssertTrue(matches.allSatisfy { ($0.representative.semanticLabel ?? "").localizedCaseInsensitiveContains("Sutro") })
+    }
+
+    @MainActor
+    func testAppModelEmptyWindowPreservesLatestWithoutMislabelingCount() async throws {
+        let oldEpoch = Date(timeIntervalSince1970: 1_800_000_000)
+        let oldClock = TestClock(now: oldEpoch)
+        let model = AppModel(clock: oldClock, supportDirectory: directory, restoreSessionOnLaunch: false)
+        await model.enterDemo()
+        let latestBefore = try XCTUnwrap(model.latestObservation)
+        // Advance clock by 3 days so 1h window has zero sightings while latestObservation remains 3 days old.
+        oldClock.advance(seconds: 3 * 86_400)
+        await model.setHistoryWindowAndWait(.hour)
+        XCTAssertTrue(model.observations.isEmpty)
+        XCTAssertEqual(model.latestObservation?.id, latestBefore.id)
+        XCTAssertTrue(model.isShowingOutOfWindowEmptyState)
+        XCTAssertEqual(model.filteredCountLabel, "0 groups in 1h")
+        await model.jumpToLatestSightingWindow()
+        XCTAssertEqual(model.historyWindow, .week)
+        XCTAssertFalse(model.observations.isEmpty)
+        XCTAssertFalse(model.isShowingOutOfWindowEmptyState)
+    }
+
     private func event(_ name: String, fields: [String: Any]) throws -> Data {
         var object: [String: Any] = ["protocol_version": 1, "request_id": "fixture", "event": name]
         object.merge(fields) { _, incoming in incoming }

@@ -81,7 +81,12 @@ enum AppServiceChecks {
             ("latest-display-and-paginated-export", { try await $0.testLatestDisplayAndExportPaginationPreserveNewestAndAllRawRows() }),
             ("semantic-mapping-preserves-evidence", { try await $0.testSemanticMappingUsesCorePersistenceWithoutChangingRawEvidence() }),
             ("actual-worker-pipes-and-cancellation", { try await $0.testActualWorkerPipesBoundEOFNonzeroOverflowTimeoutAndCancellation() }),
-            ("shared-worker-protocol-fixture", { try $0.testSharedWorkerProtocolFixture() })
+            ("shared-worker-protocol-fixture", { try $0.testSharedWorkerProtocolFixture() }),
+            ("initial-live-tracking-selection", { $0.testInitialLiveTrackingEnablesFirstDeviceOnlyWhenNoPriorDevicesExist() }),
+            ("browser-locator-version-compatibility", { $0.testBrowserLocatorParsesMajorVersionsAndDetectsMismatch() }),
+            ("cached-geocodes-preload", { try await $0.testCachedGeocodesPreloadWithoutNetworkCalls() }),
+            ("multi-semantic-places-and-search", { try await $0.testMultiSemanticPlacesAndSearchFilteringPreserveDistinctLabels() }),
+            ("empty-window-preserves-latest", { try await $0.testAppModelEmptyWindowPreservesLatestWithoutMislabelingCount() })
         ]
         for (name, operation) in tests {
             let test = ServiceTests()
