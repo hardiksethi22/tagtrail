@@ -40,6 +40,4 @@ struct DemoProvider: TrackerProvider {
         }
         return ProviderPollResult(sightings: rows, rejectedCount: 0)
     }
-
-    func address(for sighting: Sighting) -> String? { sighting.semanticLabel }
 }

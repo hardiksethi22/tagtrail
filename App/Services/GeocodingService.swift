@@ -57,15 +57,16 @@ actor GeocodingService {
         guard !active, nowMS >= nextRequestMS else { return nil }
         active = true
         let attempts = (cachedEntry?.attempts ?? 0) + 1
-        nextRequestMS = nowMS + 60_000
         defer { active = false }
         let result: GeocodedAddress?
         do {
             result = try await geocoder.resolve(latitude: latitude, longitude: longitude, locale: locale)
+            nextRequestMS = Int64(clock.now.timeIntervalSince1970 * 1000) + 60_000
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             let failedMS = Int64(clock.now.timeIntervalSince1970 * 1000)
+            nextRequestMS = failedMS + 60_000
             try await database.saveGeocode(
                 key: key, locale: locale.identifier, shortLabel: nil, fullAddress: nil,
                 status: "failed", attempts: attempts, nextRetryMS: failedMS + 3_600_000, resolvedMS: nil

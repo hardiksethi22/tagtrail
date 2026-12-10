@@ -169,11 +169,12 @@ public actor Database {
     public func observations(deviceID: String, sinceMS: Int64? = nil, limit: Int = 10000, offset: Int = 0) throws -> [Sighting] {
         guard limit > 0, limit <= 100_000, offset >= 0 else { throw DataError.database("invalid-pagination") }
         var rows: [Sighting] = []
+        let decoder = JSONDecoder()
         try run("""
         SELECT payload FROM location_pings WHERE device_id=? AND COALESCE(provider_timestamp_ms,ingested_at_ms)>=?
         ORDER BY COALESCE(provider_timestamp_ms,ingested_at_ms),id LIMIT ? OFFSET ?
         """,[.text(deviceID),.integer(sinceMS ?? 0),.integer(Int64(limit)),.integer(Int64(offset))]) { s in
-            rows.append(try JSONDecoder().decode(Sighting.self,from:Data(self.string(s,0).utf8)))
+            rows.append(try decoder.decode(Sighting.self,from:Data(self.string(s,0).utf8)))
         }
         return rows
     }
@@ -255,11 +256,12 @@ public actor Database {
     public func latestObservations(deviceID: String, sinceMS: Int64? = nil, limit: Int = 1000) throws -> [Sighting] {
         guard limit > 0,limit <= 100_000 else { throw DataError.database("invalid-pagination") }
         var rows: [Sighting] = []
+        let decoder = JSONDecoder()
         try run("""
         SELECT payload FROM location_pings WHERE device_id=? AND COALESCE(provider_timestamp_ms,ingested_at_ms)>=?
         ORDER BY COALESCE(provider_timestamp_ms,ingested_at_ms) DESC,id DESC LIMIT ?
         """,[.text(deviceID),.integer(sinceMS ?? 0),.integer(Int64(limit))]) { s in
-            rows.append(try JSONDecoder().decode(Sighting.self,from:Data(self.string(s,0).utf8)))
+            rows.append(try decoder.decode(Sighting.self,from:Data(self.string(s,0).utf8)))
         }
         return rows.reversed()
     }

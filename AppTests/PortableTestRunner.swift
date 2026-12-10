@@ -86,7 +86,11 @@ enum AppServiceChecks {
             ("browser-locator-version-compatibility", { $0.testBrowserLocatorParsesMajorVersionsAndDetectsMismatch() }),
             ("cached-geocodes-preload", { try await $0.testCachedGeocodesPreloadWithoutNetworkCalls() }),
             ("multi-semantic-places-and-search", { try await $0.testMultiSemanticPlacesAndSearchFilteringPreserveDistinctLabels() }),
-            ("empty-window-preserves-latest", { try await $0.testAppModelEmptyWindowPreservesLatestWithoutMislabelingCount() })
+            ("empty-window-preserves-latest", { try await $0.testAppModelEmptyWindowPreservesLatestWithoutMislabelingCount() }),
+            ("browser-locator-bundle-and-regular-file", { try $0.testBrowserLocatorRejectsDirectoriesAndResolvesAppBundleExecutable() }),
+            ("demo-auth-preserves-workspace", { try await $0.testDemoAuthFailureAndCancelPreserveDemoWorkspace() }),
+            ("rapid-history-window-switch", { try await $0.testRapidHistoryWindowSwitchMatchesFinalWindow() }),
+            ("retention-confirmation-predicate", { $0.testRetentionConfirmationPredicateHandlesForeverToBoundedDays() })
         ]
         for (name, operation) in tests {
             let test = ServiceTests()

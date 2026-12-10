@@ -11,8 +11,19 @@ source "$ROOT/scripts/sdk-env.sh"
 PROBE_LOG="$(mktemp "$ROOT/.build/xctest-probe.XXXXXX")"
 trap 'rm -f "$PROBE_LOG"' EXIT
 
-if printf 'import XCTest\n' | swiftc -typecheck - >"$PROBE_LOG" 2>&1; then
-    swift test
+SDK_PLATFORM_PATH="$(xcrun --show-sdk-platform-path 2>/dev/null || true)"
+XCTEST_PROBE_FLAGS=()
+if [[ -n "$SDK_PLATFORM_PATH" ]]; then
+    if [[ -d "$SDK_PLATFORM_PATH/Developer/Library/Frameworks" ]]; then
+        XCTEST_PROBE_FLAGS+=(-F "$SDK_PLATFORM_PATH/Developer/Library/Frameworks")
+    fi
+    if [[ -d "$SDK_PLATFORM_PATH/Developer/usr/lib" ]]; then
+        XCTEST_PROBE_FLAGS+=(-I "$SDK_PLATFORM_PATH/Developer/usr/lib")
+    fi
+fi
+
+if printf 'import XCTest\n' | swiftc -typecheck ${XCTEST_PROBE_FLAGS[@]+"${XCTEST_PROBE_FLAGS[@]}"} - >"$PROBE_LOG" 2>&1; then
+    swift test --disable-sandbox
 elif grep -Fq "no such module 'XCTest'" "$PROBE_LOG"; then
     echo "note: XCTest is unavailable in this toolchain; running CoreChecks instead. XCTest has not passed." >&2
     swift run CoreChecks

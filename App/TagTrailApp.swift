@@ -16,7 +16,7 @@ struct TagTrailApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("TagTrail", id: "main") {
+        Window("TagTrail", id: "main") {
             RootContentView()
                 .environment(model)
                 .frame(minWidth: 880, minHeight: 580)
@@ -41,7 +41,7 @@ struct TagTrailApp: App {
 
                 Button("Focus Selected Sighting") { model.focusSelectedSighting() }
                     .keyboardShortcut("l", modifiers: .command)
-                    .disabled(model.selectedSighting == nil)
+                    .disabled(!model.canFocusSelectedSighting)
 
                 Divider()
 
@@ -95,7 +95,7 @@ struct TagTrailApp: App {
 final class TagTrailAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApplication.shared.activate()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

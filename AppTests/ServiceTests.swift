@@ -415,6 +415,78 @@ final class ServiceTests: XCTestCase {
         XCTAssertFalse(model.isShowingOutOfWindowEmptyState)
     }
 
+    func testBrowserLocatorRejectsDirectoriesAndResolvesAppBundleExecutable() throws {
+        let dir = directory.appendingPathComponent("plain-dir")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        XCTAssertFalse(BrowserLocator.isExecutableRegularFile(at: dir))
+        XCTAssertNil(BrowserLocator.resolveExecutable(from: dir))
+
+        let bundle = directory.appendingPathComponent("TestBrowser.app")
+        let macOS = bundle.appendingPathComponent("Contents/MacOS")
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        let infoPlist: [String: Any] = [
+            "CFBundleExecutable": "TestBrowser",
+            "CFBundleIdentifier": "test.browser",
+            "CFBundleShortVersionString": "135.0.7049.42",
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: infoPlist, format: .xml, options: 0)
+        try plistData.write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+        let exec = macOS.appendingPathComponent("TestBrowser")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: exec)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exec.path)
+
+        XCTAssertFalse(BrowserLocator.isExecutableRegularFile(at: bundle))
+        let resolved = try XCTUnwrap(BrowserLocator.resolveExecutable(from: bundle))
+        XCTAssertEqual(resolved.standardizedFileURL, exec.standardizedFileURL)
+        XCTAssertEqual(BrowserLocator.browserMajorVersion(for: resolved), 135)
+    }
+
+    @MainActor
+    func testDemoAuthFailureAndCancelPreserveDemoWorkspace() async throws {
+        let model = AppModel(clock: TestClock(now: epoch), supportDirectory: directory, restoreSessionOnLaunch: false)
+        await model.enterDemo()
+        XCTAssertTrue(model.isDemoMode)
+        XCTAssertEqual(model.connectionState, .ready)
+        let beforeDevices = model.devices
+        XCTAssertFalse(beforeDevices.isEmpty)
+
+        // Starting and immediately failing Google auth from Demo must preserve Demo Mode & Demo devices.
+        await model.connectGoogle(using: nil)
+        XCTAssertTrue(model.isDemoMode)
+        XCTAssertTrue(model.onboardingComplete)
+        XCTAssertEqual(model.devices.map(\.id), beforeDevices.map(\.id))
+        XCTAssertEqual(model.connectionState, .ready)
+
+        model.cancelProviderOperation()
+        XCTAssertTrue(model.isDemoMode)
+        XCTAssertEqual(model.connectionState, .ready)
+    }
+
+    @MainActor
+    func testRapidHistoryWindowSwitchMatchesFinalWindow() async throws {
+        let testClock = TestClock(now: epoch)
+        let model = AppModel(clock: testClock, supportDirectory: directory, restoreSessionOnLaunch: false)
+        await model.enterDemo()
+        XCTAssertFalse(model.observations.isEmpty)
+        testClock.advance(seconds: 2 * 3_600)
+
+        model.setHistoryWindow(.day)
+        model.setHistoryWindow(.hour)
+        await model.waitForHistoryWindowTask()
+        XCTAssertEqual(model.historyWindow, .hour)
+        XCTAssertTrue(model.observations.isEmpty)
+        XCTAssertTrue(model.isShowingOutOfWindowEmptyState)
+    }
+
+    func testRetentionConfirmationPredicateHandlesForeverToBoundedDays() {
+        XCTAssertTrue(AppModel.requiresRetentionConfirmation(newDays: 0, currentDays: 90))
+        XCTAssertTrue(AppModel.requiresRetentionConfirmation(newDays: 30, currentDays: 0))
+        XCTAssertTrue(AppModel.requiresRetentionConfirmation(newDays: 90, currentDays: 0))
+        XCTAssertTrue(AppModel.requiresRetentionConfirmation(newDays: 30, currentDays: 90))
+        XCTAssertFalse(AppModel.requiresRetentionConfirmation(newDays: 365, currentDays: 90))
+        XCTAssertFalse(AppModel.requiresRetentionConfirmation(newDays: 90, currentDays: 90))
+    }
+
     private func event(_ name: String, fields: [String: Any]) throws -> Data {
         var object: [String: Any] = ["protocol_version": 1, "request_id": "fixture", "event": name]
         object.merge(fields) { _, incoming in incoming }

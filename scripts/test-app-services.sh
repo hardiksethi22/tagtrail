@@ -9,6 +9,7 @@ source "$ROOT/scripts/sdk-env.sh"
 
 BUILD_DIR="$(swift build --disable-sandbox --show-bin-path)"
 OBJ_DIR="$BUILD_DIR/../tmp_appservice_checks"
+TARGET="$(uname -m)-apple-macos14.0"
 mkdir -p "$OBJ_DIR"
 
 CSQLITE_FLAGS=(-I "$ROOT/Sources/CSQLite" -Xcc -fmodule-map-file="$ROOT/Sources/CSQLite/module.modulemap")
@@ -22,7 +23,7 @@ swiftc -emit-library -emit-module -static \
     -module-name TagTrailCore \
     -emit-module-path "$OBJ_DIR/TagTrailCore.swiftmodule" \
     -o "$OBJ_DIR/libTagTrailCore.a" \
-    -target arm64-apple-macos14.0 \
+    -target "$TARGET" \
     -sdk "$SDKROOT"
 
 # 2. Compile TagTrail/App service sources as module TagTrail (imports TagTrailCore)
@@ -53,7 +54,7 @@ swiftc -emit-library -emit-module -static \
     -emit-module-path "$OBJ_DIR/TagTrail.swiftmodule" \
     -o "$OBJ_DIR/libTagTrail.a" \
     -enable-testing \
-    -target arm64-apple-macos14.0 \
+    -target "$TARGET" \
     -sdk "$SDKROOT"
 
 # 3. Compile the portable service-test harness (imports both modules)
@@ -69,7 +70,7 @@ swiftc -o "$BUILD_DIR/TagTrailAppServiceChecks" \
     -I "$ROOT/Sources/CSQLite" \
     -Xcc -fmodule-map-file="$ROOT/Sources/CSQLite/module.modulemap" \
     -lsqlite3 \
-    -target arm64-apple-macos14.0 \
+    -target "$TARGET" \
     -sdk "$SDKROOT"
 
 "$BUILD_DIR/TagTrailAppServiceChecks"

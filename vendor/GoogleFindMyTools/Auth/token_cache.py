@@ -42,9 +42,9 @@ def get_cached_value_or_set(name: str, generator: callable):
 
 
 def get_cached_value(name: str):
-    if _memory_store is not None:
-        import copy
-        with _memory_lock:
+    import copy
+    with _memory_lock:
+        if _memory_store is not None:
             return copy.deepcopy(_memory_store.get(name))
     secrets_file = _get_secrets_file()
 
@@ -61,13 +61,13 @@ def get_cached_value(name: str):
 
 
 def set_cached_value(name: str, value: str):
-    if _memory_store is not None:
-        import copy
-        with _memory_lock:
+    import copy
+    with _memory_lock:
+        if _memory_store is not None:
             _memory_store[name] = copy.deepcopy(value)
             if _update_callback is not None:
                 _update_callback(memory_snapshot())
-        return
+            return
     secrets_file = _get_secrets_file()
 
     if os.path.exists(secrets_file):

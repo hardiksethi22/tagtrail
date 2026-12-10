@@ -7,39 +7,22 @@ struct BrowserSetupView: View {
     @State private var chromedriverPath = ""
     @State private var chromePath = ""
     @State private var errorMessage: String?
+    @State private var detectedBrowserName: String?
+    @State private var browserMajor: Int?
+    @State private var driverMajor: Int?
+    @State private var compatibility: BrowserLocator.DriverCompatibility = .unknown
+    @State private var hasValidDriver = false
+    @State private var hasValidBrowser = true
 
     let authenticate: (BrowserAuthentication) -> Void
 
-    private var selectedBrowserURL: URL? {
-        chromePath.isEmpty ? BrowserLocator.detectBrowser() : URL(fileURLWithPath: chromePath)
-    }
-
-    private var selectedDriverURL: URL? {
-        chromedriverPath.isEmpty ? nil : URL(fileURLWithPath: chromedriverPath)
-    }
-
-    private var browserName: String? {
-        BrowserLocator.browserName(for: selectedBrowserURL)
-    }
-
-    private var browserMajor: Int? {
-        BrowserLocator.browserMajorVersion(for: selectedBrowserURL)
-    }
-
-    private var driverMajor: Int? {
-        guard let selectedDriverURL else { return nil }
-        return BrowserLocator.driverMajorVersion(for: selectedDriverURL)
-    }
-
-    private var compatibility: BrowserLocator.DriverCompatibility {
-        BrowserLocator.driverCompatibility(browserMajor: browserMajor, driverMajor: driverMajor)
-    }
-
     private var canContinue: Bool {
         let trimmed = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.contains("@")
-            && FileManager.default.isExecutableFile(atPath: chromedriverPath)
-            && selectedBrowserURL.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? true
+        return trimmed.contains("@") && hasValidDriver && hasValidBrowser
+    }
+
+    private var probeKey: String {
+        "\(chromePath)\n\(chromedriverPath)"
     }
 
     var body: some View {
@@ -59,7 +42,9 @@ struct BrowserSetupView: View {
             footer
         }
         .frame(width: 560, height: 560)
-        .onAppear(perform: prefillDetectedPaths)
+        .task(id: probeKey) {
+            await refreshDetectedCapabilities()
+        }
     }
 
     private var header: some View {
@@ -107,7 +92,11 @@ struct BrowserSetupView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(chromePath.isEmpty ? .secondary : .primary)
-                    Button("Choose…") { chromePath = chooseFile() ?? chromePath }
+                    Button("Choose…") {
+                        if let resolved = chooseFile(resolveAppBundle: true) {
+                            chromePath = resolved
+                        }
+                    }
                         .controlSize(.small)
                 }
             }
@@ -118,7 +107,11 @@ struct BrowserSetupView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(chromedriverPath.isEmpty ? .secondary : .primary)
-                    Button("Choose…") { chromedriverPath = chooseFile() ?? chromedriverPath }
+                    Button("Choose…") {
+                        if let resolved = chooseFile(resolveAppBundle: false) {
+                            chromedriverPath = resolved
+                        }
+                    }
                         .controlSize(.small)
                 }
             }
@@ -128,9 +121,9 @@ struct BrowserSetupView: View {
     @ViewBuilder
     private var compatibilityBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let browserName {
+            if let detectedBrowserName {
                 Label(
-                    "\(browserName)\(browserMajor.map { " · Chromium \($0)" } ?? "")",
+                    "\(detectedBrowserName)\(browserMajor.map { " · Chromium \($0)" } ?? "")",
                     systemImage: "globe"
                 )
                 .font(.caption)
@@ -212,40 +205,83 @@ struct BrowserSetupView: View {
 
     private func submit() {
         let user = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let driver = URL(fileURLWithPath: chromedriverPath)
         guard user.contains("@") else {
             errorMessage = "Enter a full email address."
             return
         }
-        guard FileManager.default.isExecutableFile(atPath: driver.path) else {
-            errorMessage = "Choose an executable ChromeDriver."
+        guard let driver = BrowserLocator.resolveExecutable(from: URL(fileURLWithPath: chromedriverPath)) else {
+            errorMessage = "Choose an executable ChromeDriver binary."
             return
         }
-        let chrome = chromePath.isEmpty ? BrowserLocator.detectBrowser() : URL(fileURLWithPath: chromePath)
-        if let chrome, !FileManager.default.isExecutableFile(atPath: chrome.path) {
-            errorMessage = "The selected browser is not executable."
-            return
+        let chrome: URL?
+        if chromePath.isEmpty {
+            chrome = BrowserLocator.detectBrowser()
+        } else {
+            guard let resolved = BrowserLocator.resolveExecutable(from: URL(fileURLWithPath: chromePath)) else {
+                errorMessage = "Choose a valid Chromium browser app or binary."
+                return
+            }
+            chrome = resolved
         }
         errorMessage = nil
         authenticate(BrowserAuthentication(accountName: user, driverURL: driver, chromeURL: chrome))
         dismiss()
     }
 
-    private func prefillDetectedPaths() {
-        if chromedriverPath.isEmpty, let driver = BrowserLocator.detectDriver() {
-            chromedriverPath = driver.path
-        }
-        if chromePath.isEmpty, let browser = BrowserLocator.detectBrowser() {
-            chromePath = browser.path
-        }
+    private func refreshDetectedCapabilities() async {
+        let currentChrome = chromePath
+        let currentDriver = chromedriverPath
+        let result = await Task.detached(priority: .utility) { () -> (String, String, String?, Int?, Int?, BrowserLocator.DriverCompatibility, Bool, Bool) in
+            let detectedDriver = currentDriver.isEmpty ? BrowserLocator.detectDriver() : nil
+            let nextDriverPath = currentDriver.isEmpty ? (detectedDriver?.path ?? "") : currentDriver
+            let driverURL = nextDriverPath.isEmpty ? nil : BrowserLocator.resolveExecutable(from: URL(fileURLWithPath: nextDriverPath))
+            let driverValid = driverURL != nil
+
+            let detectedChrome = currentChrome.isEmpty ? BrowserLocator.detectBrowser() : nil
+            let nextChromePath = currentChrome.isEmpty ? (detectedChrome?.path ?? "") : currentChrome
+            let resolvedBrowser: URL? = if nextChromePath.isEmpty {
+                nil
+            } else {
+                BrowserLocator.resolveExecutable(from: URL(fileURLWithPath: nextChromePath))
+            }
+            let browserValid = nextChromePath.isEmpty ? true : resolvedBrowser != nil
+            let name = BrowserLocator.browserName(for: resolvedBrowser)
+            let bMajor = BrowserLocator.browserMajorVersion(for: resolvedBrowser)
+            let dMajor = driverURL.flatMap { BrowserLocator.driverMajorVersion(for: $0) }
+            let compat = BrowserLocator.driverCompatibility(browserMajor: bMajor, driverMajor: dMajor)
+            return (nextChromePath, nextDriverPath, name, bMajor, dMajor, compat, driverValid, browserValid)
+        }.value
+
+        guard !Task.isCancelled, chromePath == currentChrome, chromedriverPath == currentDriver else { return }
+        if chromePath.isEmpty && !result.0.isEmpty { chromePath = result.0 }
+        if chromedriverPath.isEmpty && !result.1.isEmpty { chromedriverPath = result.1 }
+        detectedBrowserName = result.2
+        browserMajor = result.3
+        driverMajor = result.4
+        compatibility = result.5
+        hasValidDriver = result.6
+        hasValidBrowser = result.7
     }
 
-    private func chooseFile() -> String? {
+    private func chooseFile(resolveAppBundle: Bool) -> String? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url?.path
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let resolved: URL?
+        if resolveAppBundle {
+            resolved = BrowserLocator.resolveExecutable(from: url)
+        } else {
+            resolved = BrowserLocator.isExecutableRegularFile(at: url) ? url : nil
+        }
+        guard let executable = resolved else {
+            errorMessage = resolveAppBundle
+                ? "Select a Chromium browser .app bundle or executable binary."
+                : "Select a ChromeDriver executable binary, not a folder."
+            return nil
+        }
+        errorMessage = nil
+        return executable.path
     }
 }

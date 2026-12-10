@@ -92,17 +92,18 @@ struct SettingsView: View {
                     if model.onboardingComplete {
                         Button("Disconnect Google…", role: .destructive) { confirmDisconnect = true }
                     }
-                    if model.connectionState == .loading {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text("Waiting for Google sign-in…").font(.caption)
-                            Spacer()
-                            Button("Cancel", action: model.cancelProviderOperation)
-                        }
-                    }
                     Text("Imported exports stay untouched at their original location; delete or protect them manually.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                if model.connectionState == .loading {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for Google sign-in…").font(.caption)
+                        Spacer()
+                        Button("Cancel", action: model.cancelProviderOperation)
+                    }
                 }
             } header: {
                 Text("Account & Mode")
@@ -191,7 +192,7 @@ struct SettingsView: View {
                     get: { model.retentionDays },
                     set: { value in
                         pendingRetention = value
-                        if value == 0 || value < model.retentionDays {
+                        if AppModel.requiresRetentionConfirmation(newDays: value, currentDays: model.retentionDays) {
                             confirmRetention = true
                         } else {
                             Task { await model.setRetention(value) }

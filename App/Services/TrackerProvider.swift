@@ -54,15 +54,30 @@ enum BrowserLocator {
         NSHomeDirectory() + "/chromedriver"
     ]
 
+    /// True when the URL resolves to an executable regular file (never a plain directory or `.app` folder).
+    static func isExecutableRegularFile(at url: URL) -> Bool {
+        let resolved = url.resolvingSymlinksInPath()
+        guard let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey]) else {
+            return false
+        }
+        return values.isRegularFile == true && values.isExecutable == true
+    }
+
+    /// Resolves a chosen executable path, extracting `Contents/MacOS/<executable>` if an `.app` bundle is selected.
+    static func resolveExecutable(from url: URL) -> URL? {
+        if url.pathExtension.lowercased() == "app",
+           let executable = Bundle(url: url)?.executableURL,
+           isExecutableRegularFile(at: executable) {
+            return executable
+        }
+        return isExecutableRegularFile(at: url) ? url : nil
+    }
+
     /// First installed Chromium-family browser executable, if any.
     static func detectBrowser() -> URL? {
         browserCandidates
             .map { URL(fileURLWithPath: $0.path) }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-
-    static func detectedBrowserName() -> String? {
-        browserName(for: detectBrowser())
+            .first { isExecutableRegularFile(at: $0) }
     }
 
     static func browserName(for browserURL: URL?) -> String? {
@@ -81,7 +96,7 @@ enum BrowserLocator {
         let candidates = searchPaths ?? (driverCandidates + pathEntries)
         return candidates
             .map { URL(fileURLWithPath: $0) }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+            .first { isExecutableRegularFile(at: $0) }
     }
 
     /// Chromium major version, used to explain ChromeDriver mismatches.
@@ -110,29 +125,43 @@ enum BrowserLocator {
 
     /// Queries `<driver> --version` to obtain ChromeDriver's Chromium major version.
     static func driverMajorVersion(for driverURL: URL) -> Int? {
-        guard FileManager.default.isExecutableFile(atPath: driverURL.path) else { return nil }
+        guard isExecutableRegularFile(at: driverURL) else { return nil }
         let process = Process()
         let output = Pipe()
         process.executableURL = driverURL
         process.arguments = ["--version"]
         process.standardOutput = output
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
+
+        final class Box: @unchecked Sendable {
+            var data = Data()
+        }
+        let box = Box()
+        let terminated = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in terminated.signal() }
         do {
             try process.run()
         } catch {
             return nil
         }
-        let deadline = Date().addingTimeInterval(2)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
+
+        // Drain stdout concurrently before wait to avoid pipe-buffer deadlocks.
+        let pipeGroup = DispatchGroup()
+        pipeGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            box.data = (try? output.fileHandleForReading.readToEnd()) ?? Data()
+            pipeGroup.leave()
         }
-        if process.isRunning {
+
+        if terminated.wait(timeout: .now() + 2) == .timedOut {
             process.terminate()
+            process.waitUntilExit()
+            _ = pipeGroup.wait(timeout: .now() + 0.5)
             return nil
         }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
+        _ = pipeGroup.wait(timeout: .now() + 1)
         guard process.terminationStatus == 0,
-              let text = String(data: data, encoding: .utf8) else { return nil }
+              let text = String(data: box.data, encoding: .utf8) else { return nil }
         return parseMajorVersion(from: text)
     }
 

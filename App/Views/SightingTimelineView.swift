@@ -99,32 +99,35 @@ struct SightingTimelineView: View {
                     }
                     .padding(.vertical, 28)
                 } else {
-                    ForEach(Array(model.filteredGroups.enumerated()), id: \.element.id) { index, group in
-                        if index == 0 || !Calendar.current.isDate(
-                            Date(timeIntervalSince1970: Double(model.filteredGroups[index - 1].endMS) / 1000),
-                            inSameDayAs: Date(timeIntervalSince1970: Double(group.endMS) / 1000)
-                        ) {
-                            Text(TrailFormatters.absoluteDay(group.endMS))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.top, index == 0 ? 4 : 10)
-                                .padding(.bottom, 2)
-                        }
-
-                        SightingTimelineRow(
-                            group: group,
-                            resolvedAddress: model.addresses[group.representative.id],
-                            selected: group.representative.id == model.selectedSightingID,
-                            onSelect: {
-                                model.selectSighting(group.representative.id)
-                            },
-                            onDoubleClick: {
-                                model.selectSighting(group.representative.id)
-                                model.focusSelectedSighting()
+                    let groups = model.filteredGroups
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            if index == 0 || !Calendar.current.isDate(
+                                Date(timeIntervalSince1970: Double(groups[index - 1].endMS) / 1000),
+                                inSameDayAs: Date(timeIntervalSince1970: Double(group.endMS) / 1000)
+                            ) {
+                                Text(TrailFormatters.absoluteDay(group.endMS))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, index == 0 ? 4 : 10)
+                                    .padding(.bottom, 2)
                             }
-                        )
+
+                            SightingTimelineRow(
+                                group: group,
+                                resolvedAddress: model.addresses[group.representative.id],
+                                selected: group.representative.id == model.selectedSightingID,
+                                onSelect: {
+                                    model.selectSighting(group.representative.id)
+                                },
+                                onDoubleClick: {
+                                    model.selectSighting(group.representative.id)
+                                    model.focusSelectedSighting()
+                                }
+                            )
+                        }
                     }
                 }
             }

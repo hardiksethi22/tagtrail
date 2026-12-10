@@ -140,7 +140,7 @@ struct KeychainCredentialStore: Sendable {
         guard data.count <= 512 * 1024,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               !root.isEmpty,
-              root.keys.contains(where: recognizedKeys.contains) else {
+              Set(root.keys).isSubset(of: recognizedKeys) else {
             throw CredentialStoreError.invalidBundle
         }
         if let username = root["username"] as? String, username.isEmpty || username.count > 320 {

@@ -85,7 +85,7 @@ struct SightingInspectorView: View {
                 .font(.caption)
 
                 HStack(spacing: 8) {
-                    if sighting.latitude != nil || (sighting.semanticLabel != nil && model.semanticPlaces.contains { $0.label == sighting.semanticLabel }) {
+                    if model.canFocusSelectedSighting {
                         Button {
                             model.focusSelectedSighting()
                         } label: {
@@ -127,7 +127,9 @@ struct SightingInspectorView: View {
                                     Button("Save") {
                                         Task {
                                             await model.saveSemanticPlace(label: mapperLabel, coordinate: mapperCoordinate)
-                                            showingSemanticMapper = false
+                                            if !model.statusIsError {
+                                                showingSemanticMapper = false
+                                            }
                                         }
                                     }
                                     .buttonStyle(.borderedProminent)

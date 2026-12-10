@@ -137,8 +137,10 @@ def authenticate_browser(adapter):
     # so the Google session is remembered; stale per-attempt directories are
     # removed. Existing browser instances and profiles are never touched.
     artifact_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    artifact_root.chmod(0o700)
     profile = artifact_root / AUTH_PROFILE
     profile.mkdir(mode=0o700, exist_ok=True)
+    profile.chmod(0o700)
     for entry in artifact_root.iterdir():
         if entry.is_dir() and entry.name != AUTH_PROFILE:
             shutil.rmtree(entry, ignore_errors=True)
@@ -236,6 +238,11 @@ def authenticate_browser(adapter):
         """)
         while True:
             adapter.remaining()
+            page_url = _page_url(driver)
+            if not (page_url.startswith("https://accounts.google.com/")
+                    or page_url.startswith("https://myaccount.google.com/")):
+                time.sleep(0.1)
+                continue
             try:
                 alert = driver.switch_to.alert
                 data = json.loads(alert.text)

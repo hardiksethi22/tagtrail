@@ -173,6 +173,7 @@ struct MapCanvasView: View {
                 }
                 .mapStyle(style.mapStyle)
                 .mapControlVisibility(.automatic)
+                .onAppear { fitAll(animated: false) }
                 .overlay(alignment: .topTrailing) {
                     mapOverlayControls
                         .padding(12)
@@ -205,7 +206,7 @@ struct MapCanvasView: View {
                 Image(systemName: "scope")
             }
             .help("Focus selected sighting (⌘L)")
-            .disabled(model.selectedSighting?.latitude == nil)
+            .disabled(!model.canFocusSelectedSighting)
 
             Button {
                 model.requestMapFit()
