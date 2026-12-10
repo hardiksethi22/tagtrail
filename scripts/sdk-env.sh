@@ -17,7 +17,14 @@ if [[ -n "${SDKROOT:-}" ]]; then
     return 0 2>/dev/null || true
 fi
 
-# If the preferred SDK exists, use it.
+# When full Xcode is active (e.g., GitHub Actions macos-15 runners), SwiftUIMacros.dylib
+# is available, so use the active Xcode macOS SDK directly.
+if [[ "$(xcode-select -p 2>/dev/null || true)" == *".app/Contents/Developer"* ]]; then
+    export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+    return 0 2>/dev/null || true
+fi
+
+# If the preferred CLT SDK exists, use it.
 if [[ -d "$PREFERRED_SDK" ]]; then
     export SDKROOT="$PREFERRED_SDK"
     return 0 2>/dev/null || true
@@ -32,5 +39,6 @@ for sdk_path in $(ls -d "$CLT_SDKS"/MacOSX*.sdk 2>/dev/null | sort -rV); do
     fi
 done
 
-# No compatible SDK found — warn but do not override SDKROOT.
+# Last-resort fallback so strict scripts (-u) still receive a valid SDKROOT if one exists.
+export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)}"
 echo "warning: No SwiftUIMacros-free SDK found. Build may fail with CLT-only toolchain." >&2

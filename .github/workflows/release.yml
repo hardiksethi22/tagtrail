@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build prerequisites
+        run: brew install xcodegen uv
+
+      - name: Bootstrap project and Python worker
+        run: make bootstrap
+
+      - name: Run full test suite
+        run: make test
+
+      - name: Package app, DMG, ZIP, and checksums
+        run: make release-assets
+
+      - name: Smoke-test packaged app
+        run: make smoke-packaged
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            Native macOS 14+ (Apple Silicon `arm64`) release of TagTrail.
+
+            > **Gatekeeper note:** This build is ad-hoc signed without an Apple Developer ID. After moving `TagTrail.app` to `/Applications`, right-click → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagTrail.app`).
+          files: |
+            dist/TagTrail-*-macos-*.dmg
+            dist/TagTrail-*-macos-*.zip
+            dist/SHA256SUMS.txt

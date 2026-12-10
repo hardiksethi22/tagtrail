@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build prerequisites
+        run: brew install xcodegen uv
+
+      - name: Bootstrap project and Python worker
+        run: make bootstrap
+
+      - name: Run Swift and Python test suites
+        run: make test
+
+      - name: Package standalone macOS app
+        run: make package
+
+      - name: Smoke-test relocated packaged app
+        run: make smoke-packaged
