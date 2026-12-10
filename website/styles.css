@@ -7,7 +7,7 @@
   --border-strong: rgba(255, 255, 255, 0.16);
   --text: #f1f5f9;
   --text-secondary: #a1aebf;
-  --text-muted: #708095;
+  --text-muted: #8293a8;
   --teal: #22d3c5;
   --indigo: #4f63eb;
   --indigo-hover: #5f72f2;
@@ -134,13 +134,13 @@ a {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #0d9488 0%, var(--indigo) 100%);
+  background: linear-gradient(135deg, #0f766e 0%, #4350d8 100%);
   color: #ffffff;
-  box-shadow: 0 6px 20px rgba(79, 99, 235, 0.28);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
 }
 
 .btn-primary:hover {
-  background: linear-gradient(135deg, #14b8a6 0%, var(--indigo-hover) 100%);
+  background: linear-gradient(135deg, #0d6962 0%, #3b48c8 100%);
 }
 
 .btn-secondary {
@@ -327,7 +327,7 @@ h1 {
 
 .tracker-dot.is-on {
   background: var(--teal);
-  box-shadow: 0 0 8px rgba(34, 211, 197, 0.6);
+  border: 2px solid #0b3b3a;
 }
 
 .tracker-meta {
