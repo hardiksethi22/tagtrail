@@ -182,7 +182,7 @@
         const rad = Math.max(8, Math.min(220, s.accuracy / Math.max(metersPerPx, 0.1)));
         ctx.beginPath();
         ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fillStyle = "color-mix(in srgb, " + accent + " 16%, transparent)";
+        ctx.fillStyle = isDark ? "rgba(120, 174, 255, 0.16)" : "rgba(29, 78, 137, 0.12)";
         ctx.fill();
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1;

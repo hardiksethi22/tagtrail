@@ -3,7 +3,19 @@
 [![CI](https://github.com/hardiksethi22/tagtrail/actions/workflows/ci.yml/badge.svg)](https://github.com/hardiksethi22/tagtrail/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-0f766e.svg)](LICENSE)
 
-Local-first **macOS** and **Android** apps for authorized Google Find Hub trackers — recording evidence-preserving trails, relaying Play/Stop Sound commands, and sending movement alerts with zero hosted backend.
+Local-first **macOS**, **Android**, and **self-hosted** apps for authorized **Google Find Hub trackers**, **Android phones**, **iPhones**, and **official AirTags** — recording evidence-preserving trails, relaying Play/Stop Sound commands, and sending movement alerts with zero hosted backend.
+
+**[Live Interactive Demo](https://hardiksethi22.github.io/tagtrail/)** · **[Latest Release (v0.3.0)](https://github.com/hardiksethi22/tagtrail/releases/tag/v0.3.0)** · **[Self-Host Guide](self-host/README.md)** · **[Security](SECURITY.md)**
+
+## Screenshots
+
+| Survey Atlas Demo (Light) | Survey Atlas Demo (Dark) |
+| :---: | :---: |
+| ![TagTrail Survey Atlas interactive demo in light mode](docs/screenshots/demo-site-light.png) | ![TagTrail Survey Atlas interactive demo in dark mode](docs/screenshots/demo-site-dark.png) |
+
+**Self-hosted multi-network web UI (Google trackers, Android phones, iPhones & AirTags):**
+
+![TagTrail self-hosted Survey Atlas dashboard showing AirTag, iPhone, Pixel, and tracker](docs/screenshots/self-host-dashboard.png)
 
 ## Engineering Highlights
 

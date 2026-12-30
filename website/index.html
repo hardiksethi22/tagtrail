@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>TagTrail — Local-First Google Find Hub Trails for macOS &amp; Android</title>
-  <meta name="description" content="Open-source macOS and Android apps that record authorized Google Find Hub tracker trails locally with zero hosted backend, encrypted credential storage, sound relay, and movement alerts.">
+  <title>TagTrail — Local-First Trails for Google Find Hub, AirTags &amp; Phones</title>
+  <meta name="description" content="Open-source macOS, Android, and self-hosted tracker app for Google Find Hub trackers, Android phones, iPhones, and AirTags — zero hosted backend, encrypted local storage, sound relay, and movement alerts.">
   <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -32,9 +32,9 @@
   <main>
     <section class="hero">
       <div class="container hero-inner">
-        <h1>Calm, local-first trails for your Google Find Hub trackers.</h1>
+        <h1>Survey-grade, local-first trails for your trackers and phones.</h1>
         <p class="hero-lead">
-          Native macOS and Android apps that record sighting history, ring trackers through the Find Hub relay, and flag unexpected movement — with zero hosted backend and encrypted on-device storage.
+          Native macOS, Android, and optional self-hosted daemon for Google Find Hub trackers, Android phones, iPhones, and AirTags — encrypted on-device storage, sound relay, and movement alerts with zero hosted backend.
         </p>
 
         <div class="hero-actions">
@@ -69,7 +69,7 @@
         </div>
 
         <p class="hero-meta" data-release-meta>
-          v0.3.0 · macOS 14+ (Apple Silicon) · Android 8.0+ (API 26) · GPLv3 · Ad-hoc signed
+          v0.3.0 · macOS 14+ (arm64) · Android 8.0+ · Self-Host Docker · GPLv3 · Survey Atlas UI
         </p>
       </div>
     </section>
@@ -194,8 +194,8 @@
     <section id="architecture" class="arch-section" aria-labelledby="arch-heading">
       <div class="container">
         <div class="section-header">
-          <h2 id="arch-heading">Dual-platform local-first architecture</h2>
-          <p>Both apps talk directly to Google Find Hub endpoints with zero TagTrail server in the middle. Raw sightings stay separate from derived groupings, labels, and geocode cache entries.</p>
+          <h2 id="arch-heading">Multi-network, local-first architecture</h2>
+          <p>All clients talk directly to Google and Apple endpoints with zero TagTrail server in the middle. Raw sightings stay separate from derived groupings, labels, and geocode cache entries.</p>
         </div>
 
         <div class="arch-diagrams" role="region" aria-label="TagTrail macOS and Android data flow diagram">
@@ -224,8 +224,32 @@
                 <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
               <div class="arch-node arch-node-accent">
-                <strong>Python Worker (GPLv3)</strong>
-                <span>GoogleFindMyTools</span>
+                <strong>Python Workers (GPLv3)</strong>
+                <span>Google + Android · Apple iCloud + AirTag</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="arch-lane">
+            <div class="arch-lane-label">Self-hosted daemon (optional)</div>
+            <div class="arch-flow">
+              <div class="arch-node">
+                <strong>Docker / Python 3.12</strong>
+                <span>127.0.0.1 · Tailscale / WireGuard</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node">
+                <strong>SQLite WAL + AES-256-GCM</strong>
+                <span class="tabular">0600 store · Token auth</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node arch-node-accent">
+                <strong>Survey Atlas Web UI</strong>
+                <span>Trackers · Phones · AirTags · Webhooks</span>
               </div>
             </div>
           </div>
@@ -291,8 +315,12 @@
             <dd>Ad-hoc signed macOS rebuilds break Keychain ACL continuity and trigger repeated password prompts. TagTrail stores credentials in a local AES-256-GCM encrypted file with <code>0600</code> permissions — eliminating Keychain prompts while protecting against other local users and casual plaintext inspection. Full-disk encryption relies on FileVault; Android seals its credential bundle with Android Keystore.</dd>
           </div>
           <div class="spec-row">
-            <dt>Real-browser Google Sign-In (passkeys supported)</dt>
-            <dd>On macOS, signing in launches your installed Chromium-family browser (Chrome, Brave, Edge, Chromium, or Chrome Canary) via loopback DevTools (CDP) with an isolated <code>0700</code> profile — no ChromeDriver download, no WebDriver flags, and native passkeys and Touch ID. ChromeDriver, <code>secrets.json</code> import, and an in-app window (password/2FA only) remain available as fallbacks; Android recommends importing <code>secrets.json</code> from macOS for passkey accounts.</dd>
+            <dt>Android phones, iPhones &amp; official AirTags (macOS &amp; self-host)</dt>
+            <dd>Google Find Hub discovers <code>IDENTIFIER_ANDROID</code> phones alongside SPOT trackers (strictly locked to Ring, Locate, and Stop Ring wire actions). An isolated Apple worker adds iPhone/iPad/Mac/Watch/AirPods via <code>pyicloud</code> (MIT, inline 2FA + Play Sound) and official AirTags via <code>findmy</code> (MIT) using your own exported <code>.plist</code>/<code>.json</code> keyfile — never bypassing Keychain or SIP.</dd>
+          </div>
+          <div class="spec-row">
+            <dt>Real-browser &amp; secrets.json sign-in (passkeys supported)</dt>
+            <dd>On macOS, signing in supports the private in-app window (password/2FA), <code>secrets.json</code> import (recommended for passkey/hardware-key accounts), and optional Chromium CDP / ChromeDriver fallbacks. Android recommends importing <code>secrets.json</code> for passkey accounts.</dd>
           </div>
           <div class="spec-row">
             <dt>No hosted backend (why there is no web app)</dt>
@@ -333,6 +361,11 @@ brew install --cask tagtrail</code></pre>
             <h3>Android APK</h3>
             <p>Download <code data-apk-filename>TagTrail-0.3.0-android.apk</code> from the <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" data-download-apk>latest release</a>, allow installation from your browser or file manager, and explore Demo Mode immediately or sign in with an authorized Google account.</p>
           </li>
+          <li>
+            <h3>Private self-host daemon (24/7 Docker)</h3>
+            <p>Run continuously on hardware you own behind Tailscale or WireGuard — zero extra runtime dependencies, <code>0600</code> encrypted storage, and webhook movement alerts:</p>
+            <pre><code>cd self-host &amp;&amp; docker compose up -d --build</code></pre>
+          </li>
         </ol>
       </div>
     </section>
@@ -340,7 +373,7 @@ brew install --cask tagtrail</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>TagTrail · Native macOS (SwiftUI) &amp; Android (Compose) · GNU GPLv3.</p>
+      <p>TagTrail · Native macOS (SwiftUI), Android (Compose) &amp; Self-Host (Python 3.12) · GNU GPLv3.</p>
       <div class="footer-links">
         <a href="https://github.com/hardiksethi22/tagtrail/blob/master/LICENSE" target="_blank" rel="noopener">License</a>
         <a href="https://github.com/hardiksethi22/tagtrail/blob/master/SECURITY.md" target="_blank" rel="noopener">Security</a>

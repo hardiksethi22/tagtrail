@@ -71,7 +71,12 @@ jobs:
         run: python3 scripts/update-homebrew-cask.py --self-test
 
       - name: Check website JavaScript syntax
-        run: node --check website/app.js
+        run: |
+          node --check website/app.js
+          node --check self-host/static/app.js
+
+      - name: Run self-host unit tests
+        run: python3 -m pip install cryptography && python3 -m unittest discover -s self-host/tests -v
 
       - name: Check Homebrew cask Ruby syntax
         run: ruby -c Casks/tagtrail.rb
