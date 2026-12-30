@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TagTrail" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/tagtrail_canvas</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <color name="tagtrail_canvas">#F4F2ED</color>
+    <color name="tagtrail_accent">#1D4E89</color>
+</resources>

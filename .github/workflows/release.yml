@@ -10,11 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  macos-release:
     runs-on: macos-15
     timeout-minutes: 35
-    permissions:
-      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -34,16 +32,207 @@ jobs:
       - name: Smoke-test packaged app
         run: make smoke-packaged
 
+      - name: Prepare macOS checksum file
+        run: |
+          if [ -f dist/SHA256SUMS.txt ]; then
+            cp dist/SHA256SUMS.txt dist/SHA256SUMS-macos.txt
+          else
+            (cd dist && shasum -a 256 TagTrail-*-macos-*.dmg TagTrail-*-macos-*.zip > SHA256SUMS-macos.txt)
+          fi
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-assets
+          path: |
+            dist/TagTrail-*-macos-*.dmg
+            dist/TagTrail-*-macos-*.zip
+            dist/SHA256SUMS-macos.txt
+          if-no-files-found: error
+
+  android-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      signing_mode: ${{ steps.build-apk.outputs.signing_mode }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Resolve release version
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_PATH: ${{ github.ref }}
+        run: |
+          if [[ "$REF_PATH" == refs/tags/v* ]]; then
+            VERSION="${REF_NAME#v}"
+          else
+            VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -n 1)"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "Could not resolve Android release version" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build Android APK
+        id: build-apk
+        working-directory: android
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAGTRAIL_KEYSTORE_BASE64: ${{ secrets.TAGTRAIL_KEYSTORE_BASE64 }}
+          TAGTRAIL_KEYSTORE_PASSWORD: ${{ secrets.TAGTRAIL_KEYSTORE_PASSWORD }}
+          TAGTRAIL_KEY_ALIAS: ${{ secrets.TAGTRAIL_KEY_ALIAS }}
+          TAGTRAIL_KEY_PASSWORD: ${{ secrets.TAGTRAIL_KEY_PASSWORD }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist-android"
+          OUT_APK="$GITHUB_WORKSPACE/dist-android/TagTrail-${VERSION}-android.apk"
+
+          if [ -n "$TAGTRAIL_KEYSTORE_BASE64" ] && [ -n "$TAGTRAIL_KEYSTORE_PASSWORD" ] && [ -n "$TAGTRAIL_KEY_ALIAS" ] && [ -n "$TAGTRAIL_KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/tagtrail-release.jks"
+            printf '%s' "$TAGTRAIL_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            export TAGTRAIL_KEYSTORE_PATH="$KEYSTORE_PATH"
+            export TAGTRAIL_ALLOW_DEBUG_SIGNING="false"
+            ./gradlew --no-daemon assembleRelease
+            if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+              cp app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+            elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+              APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+              "$APKSIGNER" sign \
+                --ks "$KEYSTORE_PATH" \
+                --ks-pass env:TAGTRAIL_KEYSTORE_PASSWORD \
+                --ks-key-alias "$TAGTRAIL_KEY_ALIAS" \
+                --key-pass env:TAGTRAIL_KEY_PASSWORD \
+                --out "$OUT_APK" \
+                app/build/outputs/apk/release/app-release-unsigned.apk
+            else
+              echo "No release APK found after assembleRelease" >&2
+              exit 1
+            fi
+            rm -f "$KEYSTORE_PATH"
+            echo "signing_mode=release" >> "$GITHUB_OUTPUT"
+          else
+            export TAGTRAIL_ALLOW_DEBUG_SIGNING="true"
+            ./gradlew --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+            echo "signing_mode=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+          (cd "$GITHUB_WORKSPACE/dist-android" && sha256sum "TagTrail-${VERSION}-android.apk" > SHA256SUMS-android.txt)
+
+      - name: Upload Android release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-assets
+          path: dist-android/**
+          if-no-files-found: error
+
+  publish-release:
+    needs: [macos-release, android-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download macOS release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release-assets
+          path: release-assets
+
+      - name: Download Android release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release-assets
+          path: release-assets
+
+      - name: Merge checksums and generate updated Homebrew cask
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION="${REF_NAME#v}"
+          MACOS_ZIP="$(find release-assets -maxdepth 1 -name 'TagTrail-*-macos-*.zip' | head -n 1)"
+          if [ -z "$MACOS_ZIP" ]; then
+            echo "Missing macOS ZIP archive in release-assets" >&2
+            exit 1
+          fi
+
+          : > release-assets/SHA256SUMS.txt
+          if [ -f release-assets/SHA256SUMS-macos.txt ]; then
+            cat release-assets/SHA256SUMS-macos.txt >> release-assets/SHA256SUMS.txt
+          fi
+          if [ -f release-assets/SHA256SUMS-android.txt ]; then
+            cat release-assets/SHA256SUMS-android.txt >> release-assets/SHA256SUMS.txt
+          fi
+
+          python3 scripts/update-homebrew-cask.py \
+            --cask Casks/tagtrail.rb \
+            --output release-assets/tagtrail.rb \
+            --version "$VERSION" \
+            --zip "$MACOS_ZIP"
+          ruby -c release-assets/tagtrail.rb
+
+      - name: Build release notes
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          ANDROID_SIGNING_MODE: ${{ needs.android-release.outputs.signing_mode }}
+        run: |
+          VERSION="${REF_NAME#v}"
+          if [ "$ANDROID_SIGNING_MODE" = "release" ]; then
+            ANDROID_SIGNING_NOTE="Signed with the repository release keystore."
+          else
+            ANDROID_SIGNING_NOTE="Debug-signed because no release keystore secrets were configured. Android will prompt for unknown-apps permission before installing."
+          fi
+
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Cross-platform release of **TagTrail ${REF_NAME}** for macOS 14+ (Apple Silicon \`arm64\`) and Android 8.0+ (API 26+).
+
+          ### Install on macOS via Homebrew
+          \`\`\`sh
+          brew tap hardiksethi22/tagtrail https://github.com/hardiksethi22/tagtrail
+          brew install --cask tagtrail
+          \`\`\`
+
+          ### Direct downloads
+          - **macOS DMG / ZIP:** \`TagTrail-${VERSION}-macos-arm64.dmg\` or \`TagTrail-${VERSION}-macos-arm64.zip\` — drag **TagTrail.app** to \`/Applications\`.
+          - **Android APK:** \`TagTrail-${VERSION}-android.apk\` — ${ANDROID_SIGNING_NOTE}
+          - **Checksums & Cask:** \`SHA256SUMS.txt\` and release-stamped \`tagtrail.rb\`.
+
+          > **macOS Gatekeeper note:** Public macOS builds are ad-hoc signed without an Apple Developer ID. After moving \`TagTrail.app\` to \`/Applications\`, right-click → **Open** or run:
+          > \`\`\`sh
+          > xattr -dr com.apple.quarantine "/Applications/TagTrail.app"
+          > \`\`\`
+          EOF
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           generate_release_notes: true
-          body: |
-            Native macOS 14+ (Apple Silicon `arm64`) release of TagTrail.
-
-            > **Gatekeeper note:** This build is ad-hoc signed without an Apple Developer ID. After moving `TagTrail.app` to `/Applications`, right-click → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagTrail.app`).
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
-            dist/TagTrail-*-macos-*.dmg
-            dist/TagTrail-*-macos-*.zip
-            dist/SHA256SUMS.txt
+            release-assets/TagTrail-*-macos-*.dmg
+            release-assets/TagTrail-*-macos-*.zip
+            release-assets/TagTrail-*-android.apk
+            release-assets/SHA256SUMS.txt
+            release-assets/tagtrail.rb

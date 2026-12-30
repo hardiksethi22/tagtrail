@@ -1,0 +1,166 @@
+"""Offline unit tests for TagTrail self-hosted server."""
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+SERVER_PATH = Path(__file__).resolve().parent.parent / "server.py"
+SPEC = importlib.util.spec_from_file_location("tagtrail_selfhost_server", SERVER_PATH)
+assert SPEC and SPEC.loader
+selfhost = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(selfhost)
+
+
+class SelfHostTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmp.name)
+        self.service = selfhost.TagTrailService(
+            data_dir=self.data_dir,
+            access_token="secret-test-token",
+            poll_interval_seconds=0,
+        )
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), selfhost.make_handler(self.service))
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.service.close()
+        self._tmp.cleanup()
+
+    def _req(self, method: str, path: str, body=None, headers=None):
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        hdrs = {"Content-Type": "application/json"}
+        if headers:
+            hdrs.update(headers)
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, dict(resp.headers), resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, dict(err.headers), err.read()
+
+    def test_encrypted_store_permissions_and_roundtrip(self):
+        self.service.store.save_json("google", {"username": "u@example.com", "aas_token": "tok"})
+        key_mode = os.stat(self.data_dir / ".credential-key").st_mode & 0o777
+        enc_mode = os.stat(self.data_dir / "google.enc").st_mode & 0o777
+        self.assertEqual(key_mode, 0o600)
+        self.assertEqual(enc_mode, 0o600)
+        self.assertEqual(self.service.store.load_json("google")["username"], "u@example.com")
+
+    def test_auth_gate_and_session_cookie_login(self):
+        code, _, _ = self._req("GET", "/healthz")
+        self.assertEqual(code, 200)
+
+        code, _, _ = self._req("GET", "/api/status")
+        self.assertEqual(code, 401)
+
+        code, _, _ = self._req("POST", "/api/login", {"token": "wrong"})
+        self.assertEqual(code, 401)
+
+        code, headers, _ = self._req("POST", "/api/login", {"token": "secret-test-token"})
+        self.assertEqual(code, 200)
+        cookie = headers.get("Set-Cookie", "")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        session_pair = cookie.split(";")[0]
+
+        code, _, raw = self._req("GET", "/api/status", headers={"Cookie": session_pair})
+        self.assertEqual(code, 200)
+        payload = json.loads(raw)
+        self.assertFalse(payload["google_connected"])
+        self.assertFalse(payload["apple_connected"])
+
+    def test_devices_sightings_dedup_and_csv_sanitization(self):
+        self.service.db.upsert_devices("google-profile", [
+            {"id": "phone:123", "name": "=CMD|calc", "network": "google", "kind": "phone"},
+        ])
+        now_ms = 1_760_000_000_000
+        inserted1, prev1 = self.service.db.insert_sightings("phone:123", [{
+            "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+            "accuracy": 12.0, "provider_timestamp_ms": now_ms,
+            "timestamp_provenance": "provider", "source": "google-find-my",
+        }], now_ms)
+        inserted2, prev2 = self.service.db.insert_sightings("phone:123", [{
+            "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+            "accuracy": 12.0, "provider_timestamp_ms": now_ms,
+            "timestamp_provenance": "provider", "source": "google-find-my",
+        }], now_ms)
+        self.assertEqual(inserted1, 1)
+        self.assertIsNone(prev1)
+        self.assertEqual(inserted2, 0)
+        self.assertIsNotNone(prev2)
+
+        csv_text = self.service.db.export_csv("phone:123")
+        self.assertIn("'=CMD|calc", csv_text)
+
+        code, _, raw = self._req("GET", "/api/export.csv?device_id=phone:123", headers={"Authorization": "Bearer secret-test-token"})
+        self.assertEqual(code, 200)
+        self.assertIn(b"'=CMD|calc", raw)
+
+    def test_poll_routes_apple_and_google_and_triggers_webhook(self):
+        self.service.webhook_url = "https://example.invalid/hook"
+        self.service.db.upsert_devices("apple-profile", [
+            {"id": "icloud:abc", "name": "iPhone", "network": "apple", "kind": "phone"},
+        ])
+        # Seed prior sighting far away to verify movement webhook triggers
+        self.service.db.insert_sightings("icloud:abc", [{
+            "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+            "accuracy": 10.0, "provider_timestamp_ms": 1_760_000_000_000,
+            "timestamp_provenance": "provider", "source": "apple-find-my",
+        }], 1_760_000_000_000)
+
+        mock_apple = {
+            "sightings": [{
+                "kind": "geographic", "latitude": 37.7849, "longitude": -122.4194,
+                "accuracy": 10.0, "provider_timestamp_ms": 1_760_000_060_000,
+                "timestamp_provenance": "provider", "source": "apple-find-my",
+            }],
+            "rejected_count": 0,
+        }
+        with patch.object(self.service, "_run_apple_adapter", return_value=mock_apple), \
+             patch("urllib.request.urlopen") as mock_open:
+            result = self.service.poll_device("icloud:abc")
+        self.assertEqual(result["inserted"], 1)
+        mock_open.assert_called_once()
+        sent_req = mock_open.call_args[0][0]
+        self.assertEqual(sent_req.full_url, "https://example.invalid/hook")
+        self.assertIn(b"movement_detected", sent_req.data)
+
+    def test_import_apple_accessory_and_static_traversal_block(self):
+        mock_res = {
+            "id": "airtag:demo123",
+            "name": "Backpack AirTag",
+            "model": "AirTag",
+            "accessory": {"master_key": "aa"},
+        }
+        with patch.object(self.service, "_run_apple_adapter", return_value=mock_res):
+            code, _, raw = self._req(
+                "POST", "/api/apple/accessory",
+                {"filename": "tag.plist", "base64": base64.b64encode(b"plist").decode()},
+                headers={"X-TagTrail-Token": "secret-test-token"},
+            )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)["id"], "airtag:demo123")
+        self.assertEqual(len(self.service.db.list_devices()), 1)
+
+        code, _, _ = self._req("GET", "/../../etc/passwd")
+        self.assertEqual(code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

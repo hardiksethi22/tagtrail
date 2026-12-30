@@ -26,7 +26,7 @@ if printf 'import XCTest\n' | swiftc -typecheck ${XCTEST_PROBE_FLAGS[@]+"${XCTES
     swift test --disable-sandbox
 elif grep -Fq "no such module 'XCTest'" "$PROBE_LOG"; then
     echo "note: XCTest is unavailable in this toolchain; running CoreChecks instead. XCTest has not passed." >&2
-    swift run CoreChecks
+    swift run --disable-sandbox CoreChecks
     "$ROOT/scripts/test-app-services.sh"
 else
     cat "$PROBE_LOG" >&2

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Calm trail arc leading into the pin base -->
+    <path
+        android:pathData="M31.5,72.5 C40,79 50.5,77.5 58.5,67.5"
+        android:strokeColor="#B8F8F9FA"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round" />
+    <!-- Origin trail breadcrumb -->
+    <path
+        android:fillColor="#F8F9FA"
+        android:pathData="M31.5,72.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- Minimalist pin with evenOdd aperture so monochrome themed icons retain the cutout -->
+    <path
+        android:fillColor="#F8F9FA"
+        android:fillType="evenOdd"
+        android:pathData="M58.5,27 C49.1,27 41.5,34.6 41.5,44 C41.5,56.2 58.5,68 58.5,68 C58.5,68 75.5,56.2 75.5,44 C75.5,34.6 67.9,27 58.5,27 Z M58.5,50.5 A6.5,6.5 0 1,1 58.5,37.5 A6.5,6.5 0 1,1 58.5,50.5 Z" />
+</vector>

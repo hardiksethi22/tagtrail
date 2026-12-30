@@ -4,6 +4,7 @@
 #
 
 import binascii
+import urllib.parse
 
 from NovaApi.util import generate_random_uuid
 from ProtoDecoders import DeviceUpdate_pb2
@@ -20,7 +21,8 @@ def get_security_domain_request_url():
 
     scope = "https://accounts.google.com/encryption/unlock/android?kdi="
 
-    url = scope + binascii.b2a_base64(serialized).decode('utf-8')
+    encoded = binascii.b2a_base64(serialized, newline=False).decode("ascii")
+    url = scope + urllib.parse.quote(encoded, safe="")
     return url
 
 

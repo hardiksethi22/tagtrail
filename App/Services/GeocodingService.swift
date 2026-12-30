@@ -7,6 +7,13 @@ struct GeocodedAddress: Sendable {
     let fullAddress: String?
 }
 
+enum GeocodingResolution: Equatable, Sendable {
+    case resolved(String)
+    case rateLimited
+    case unavailable
+    case skipped
+}
+
 protocol ReverseGeocoder: Sendable {
     func resolve(latitude: Double, longitude: Double, locale: Locale) async throws -> GeocodedAddress?
 }
@@ -42,22 +49,38 @@ actor GeocodingService {
     }
 
     func address(for sighting: Sighting, enabled: Bool, demo: Bool) async throws -> String? {
-        if let label = sighting.semanticLabel, !label.isEmpty { return label }
+        if case .resolved(let value) = try await resolveAddress(for: sighting, enabled: enabled, demo: demo) {
+            return value
+        }
+        return nil
+    }
+
+    func resolveAddress(
+        for sighting: Sighting,
+        enabled: Bool,
+        demo: Bool,
+        onStartResolving: (@Sendable () -> Void)? = nil
+    ) async throws -> GeocodingResolution {
+        if let label = sighting.semanticLabel, !label.isEmpty { return .resolved(label) }
         guard enabled, !demo, sighting.kind == .geographic,
-              let latitude = sighting.latitude, let longitude = sighting.longitude else { return nil }
+              let latitude = sighting.latitude, let longitude = sighting.longitude else { return .skipped }
         let locale = Locale.current
         let key = Self.cacheKey(latitude: latitude, longitude: longitude)
         let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
         let cachedEntry = try await database.geocode(key: key, locale: locale.identifier)
         if let entry = cachedEntry {
-            if entry.status == "resolved" { return entry.shortLabel ?? entry.fullAddress }
-            if entry.status == "no-result", (entry.nextRetryMS ?? Int64.max) > nowMS { return nil }
-            if let retry = entry.nextRetryMS, retry > nowMS { return nil }
+            if entry.status == "resolved" {
+                if let label = entry.shortLabel ?? entry.fullAddress { return .resolved(label) }
+                return .unavailable
+            }
+            if entry.status == "no-result", (entry.nextRetryMS ?? Int64.max) > nowMS { return .unavailable }
+            if let retry = entry.nextRetryMS, retry > nowMS { return .unavailable }
         }
-        guard !active, nowMS >= nextRequestMS else { return nil }
+        guard !active, nowMS >= nextRequestMS else { return .rateLimited }
         active = true
         let attempts = (cachedEntry?.attempts ?? 0) + 1
         defer { active = false }
+        onStartResolving?()
         let result: GeocodedAddress?
         do {
             result = try await geocoder.resolve(latitude: latitude, longitude: longitude, locale: locale)
@@ -80,16 +103,19 @@ actor GeocodingService {
                 fullAddress: result.fullAddress, status: "resolved", attempts: attempts,
                 nextRetryMS: nil, resolvedMS: resolvedMS
             )
-            return result.shortLabel ?? result.fullAddress
+            if let label = result.shortLabel ?? result.fullAddress { return .resolved(label) }
+            return .unavailable
         }
         try await database.saveGeocode(
             key: key, locale: locale.identifier, shortLabel: nil, fullAddress: nil,
             status: "no-result", attempts: attempts, nextRetryMS: resolvedMS + 86_400_000, resolvedMS: nil
         )
-        return nil
+        return .unavailable
     }
 
     static func cacheKey(latitude: Double, longitude: Double) -> String {
         String(format: "%.3f,%.3f", latitude, longitude)
+            .replacingOccurrences(of: "-0.000,", with: "0.000,")
+            .replacingOccurrences(of: ",-0.000", with: ",0.000")
     }
 }

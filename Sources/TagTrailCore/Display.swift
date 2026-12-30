@@ -18,18 +18,20 @@ public enum Simplifier {
     public static func groups(_ observations: [Sighting], simplified: Bool) -> [ObservationGroup] {
         let sorted = observations.sorted { ($0.effectiveTimeMS, $0.id) < ($1.effectiveTimeMS, $1.id) }
         var groups: [ObservationGroup] = []
-        var previous: Sighting?
+        var anchor: Sighting?
         for row in sorted {
             var grouped = false
-            if simplified, let prev = previous, prev.kind == .geographic, row.kind == .geographic,
-               let a = prev.accuracy, let b = row.accuracy,
-               row.effectiveTimeMS-prev.effectiveTimeMS <= 1_800_000,
-               let meters = distance(prev,row), meters <= max(10,min(50,max(a,b))), let last = groups.last {
-                groups[groups.count-1] = ObservationGroup(representative: row, count: last.count+1, startMS: last.startMS, endMS: row.effectiveTimeMS)
+            if simplified, let groupAnchor = anchor, groupAnchor.kind == .geographic, row.kind == .geographic,
+               let a = groupAnchor.accuracy, let b = row.accuracy,
+               row.effectiveTimeMS - groupAnchor.effectiveTimeMS <= 1_800_000,
+               let meters = distance(groupAnchor, row), meters <= max(10, min(50, max(a, b))), let last = groups.last {
+                groups[groups.count - 1] = ObservationGroup(representative: row, count: last.count + 1, startMS: last.startMS, endMS: row.effectiveTimeMS)
                 grouped = true
             }
-            if !grouped { groups.append(ObservationGroup(representative: row, count: 1, startMS: row.effectiveTimeMS, endMS: row.effectiveTimeMS)) }
-            previous = row
+            if !grouped {
+                groups.append(ObservationGroup(representative: row, count: 1, startMS: row.effectiveTimeMS, endMS: row.effectiveTimeMS))
+                anchor = row
+            }
         }
         return groups
     }

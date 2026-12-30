@@ -2,182 +2,459 @@ import SwiftUI
 
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Binding var showingGoogleSignIn: Bool
     @Binding var importingCredentials: Bool
     @Binding var showingBrowserSetup: Bool
+
     @State private var showingPrivacyInfo = false
+    @State private var showingMoreOptions = false
+    @State private var showingAppleSignIn = false
+    @State private var isEnteringDemo = false
 
     var body: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
+            surveyAtlasBackdrop
 
-            HStack(spacing: 40) {
-                brandColumn
-                    .frame(maxWidth: 340, alignment: .leading)
-
-                Divider()
-                    .frame(height: 300)
-
-                actionColumn
-                    .frame(width: 340)
+            GeometryReader { proxy in
+                ScrollView {
+                    HStack(alignment: .center, spacing: 56) {
+                        brandColumn
+                            .frame(maxWidth: 420, alignment: .leading)
+                        actionColumn
+                            .frame(maxWidth: 380, alignment: .leading)
+                    }
+                    .frame(maxWidth: 880)
+                    .padding(.horizontal, 48)
+                    .padding(.vertical, 44)
+                    .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
+                }
+                .scrollIndicators(.automatic)
             }
-            .padding(44)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(.separator, lineWidth: 0.75)
-            )
-            .shadow(color: .black.opacity(0.12), radius: 24, y: 10)
-            .padding(32)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(TrailStyle.canvas)
+        .sheet(isPresented: $showingAppleSignIn) {
+            AppleSignInView()
+                .environment(model)
+        }
         .alert("Privacy & Integration Scope", isPresented: $showingPrivacyInfo) {
-            Button("Got it", role: .cancel) {}
+            Button("Done", role: .cancel) {}
         } message: {
             Text(
-                "TagTrail records available reports from an unofficial Google Find Hub integration while your Mac is awake and connected—not continuous GPS. Account credentials live in macOS Keychain; location history stays in local SQLite. MapKit tiles contact Apple, and optional reverse geocoding sends report coordinates to Apple only when enabled."
+                "TagTrail records reports from an unofficial Google Find Hub integration while your Mac is awake and connected — not continuous GPS. Credentials are stored locally in an encrypted owner-only file (0600, AES-256-GCM) with no macOS Keychain prompts; location history stays in local SQLite. Map tiles come from Apple Maps, and optional reverse geocoding sends report coordinates to Apple only when enabled. Use only with trackers you are authorized to track."
             )
         }
     }
 
-    private var brandColumn: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            TrailBadge(size: 64)
+    // MARK: Atmospheric Backdrop
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("TagTrail")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                Text("A private breadcrumb history of the sightings your Find Hub trackers make available.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+    private var surveyAtlasBackdrop: some View {
+        let isDark = colorScheme == .dark
+        return ZStack {
+            RadialGradient(
+                colors: [
+                    TrailStyle.accentSoft.opacity(isDark ? 0.34 : 0.50),
+                    Color.clear
+                ],
+                center: UnitPoint(x: 0.16, y: 0.18),
+                startRadius: 20,
+                endRadius: 560
+            )
+
+            Circle()
+                .stroke(TrailStyle.ink.opacity(isDark ? 0.045 : 0.04), lineWidth: 1)
+                .frame(width: 520, height: 520)
+                .offset(x: -260, y: -150)
+
+            Circle()
+                .stroke(TrailStyle.ink.opacity(isDark ? 0.035 : 0.03), lineWidth: 1)
+                .frame(width: 780, height: 780)
+                .offset(x: -260, y: -150)
+
+            Circle()
+                .stroke(TrailStyle.accent.opacity(isDark ? 0.055 : 0.045), lineWidth: 1)
+                .frame(width: 1040, height: 1040)
+                .offset(x: -260, y: -150)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Brand column
+
+    private var brandColumn: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    TrailBadge(size: 46)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TagTrail")
+                            .font(.largeTitle.weight(.semibold))
+                            .tracking(-0.5)
+                            .foregroundStyle(TrailStyle.ink)
+                        Text("Local-first tracker cartography")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(TrailStyle.accent)
+                    }
+                }
+
+                Text("Track your Google Find Hub tags on Apple Maps with a private local history.")
+                    .font(.title3)
+                    .foregroundStyle(TrailStyle.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                GuaranteeRow(
-                    symbol: "lock.shield",
-                    text: "Credentials stay in macOS Keychain; history stays in local SQLite."
+            VStack(alignment: .leading, spacing: 0) {
+                PrivacyNoteRow(
+                    symbol: "lock.doc",
+                    title: "Encrypted local credentials",
+                    detail: "Owner-only AES-256-GCM file (0600) with no macOS Keychain prompts."
                 )
-                GuaranteeRow(
-                    symbol: "clock.arrow.2.circlepath",
-                    text: "Records available network sightings over time—not continuous GPS."
+                TrailHairline()
+                PrivacyNoteRow(
+                    symbol: "internaldrive",
+                    title: "On-device history",
+                    detail: "Every sighting stays in a local SQLite database on this Mac."
                 )
-                GuaranteeRow(
-                    symbol: "person.badge.shield.checkmark",
-                    text: "Unofficial Google Find Hub client. Use only with authorized trackers."
+                TrailHairline()
+                PrivacyNoteRow(
+                    symbol: "map",
+                    title: "Opt-in geocoding",
+                    detail: "Reverse geocoding is off until you explicitly enable it."
                 )
             }
 
-            Button("Privacy and limitations…") {
+            Button {
                 showingPrivacyInfo = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "info.circle")
+                        .accessibilityHidden(true)
+                    Text("Privacy and scope…")
+                }
             }
-            .buttonStyle(.link)
-            .font(.callout)
+            .buttonStyle(.trailGhost)
+            .accessibilityLabel("Privacy and scope")
         }
     }
 
+    // MARK: Action column
+
     private var actionColumn: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Get Started")
-                .font(.title3.weight(.semibold))
-
-            Button {
-                Task { await model.enterDemo() }
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Try Demo Workspace", systemImage: "map.fill")
-                        .font(.headline)
-                    Text("Explore synthetic tracker trails offline with no Google account.")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack {
+                if model.connectionState == .loading {
+                    loadingState
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.985))
+                        )
+                } else {
+                    signInCard
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.985))
+                        )
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .tint(TrailStyle.indigo)
-            .keyboardShortcut(.defaultAction)
-
-            Divider()
-                .padding(.vertical, 4)
-
-            Text("Connect Live Account")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-
-            Button {
-                showingBrowserSetup = true
-            } label: {
-                Label("Sign in with Google…", systemImage: "person.badge.key")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .help("Opens a visible Chromium window with a matching ChromeDriver for Google sign-in.")
-
-            Button {
-                importingCredentials = true
-            } label: {
-                Label("Import Credential Export…", systemImage: "square.and.arrow.down")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .help("Select your upstream Auth/secrets.json export file.")
-
-            if model.connectionState == .loading {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Waiting for Google sign-in…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel", action: model.cancelProviderOperation)
-                        .controlSize(.small)
-                }
-                .padding(10)
-                .background(.quinary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
+            .animation(
+                TrailMotion.resolved(TrailMotion.surface, reduceMotion: reduceMotion),
+                value: model.connectionState == .loading
+            )
 
             if let status = model.statusMessage {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: model.statusIsError ? "exclamationmark.circle.fill" : "info.circle.fill")
-                        .foregroundStyle(model.statusIsError ? .red : .secondary)
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(model.statusIsError ? .red : .secondary)
+                statusBanner(status)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .offset(y: -4))
+                    )
+            }
+        }
+        .animation(
+            TrailMotion.resolved(TrailMotion.surface, reduceMotion: reduceMotion),
+            value: model.statusMessage
+        )
+    }
+
+    private var signInCard: some View {
+        CalmCard(paddingAmount: 24, cornerRadius: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Get started")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(TrailStyle.ink)
+                    Text("Connect Google Find Hub or explore a synthetic workspace.")
+                        .font(.callout)
+                        .foregroundStyle(TrailStyle.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button(action: model.dismissStatus) {
-                        Image(systemName: "xmark")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
                 }
-                .padding(10)
-                .background((model.statusIsError ? Color.red : Color.secondary).opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        showingGoogleSignIn = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Sign in with Google…")
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.right")
+                                .font(.callout.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.trailProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+
+                    Text("Password & 2FA · trackers & Android phones")
+                        .font(.caption)
+                        .foregroundStyle(TrailStyle.inkMuted)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        importingCredentials = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.callout.weight(.medium))
+                                .accessibilityHidden(true)
+                            Text("Import secrets.json…")
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.trailSecondary)
+
+                    Text("For passkey & hardware-key accounts")
+                        .font(.caption)
+                        .foregroundStyle(TrailStyle.inkMuted)
+                }
+
+                OnboardingOptionRow(
+                    symbol: "iphone",
+                    title: "Apple Find My (iPhone & AirTag)…",
+                    subtitle: "iPhones via iCloud 2FA & imported AirTag keyfiles"
+                ) {
+                    showingAppleSignIn = true
+                }
+
+                TrailHairline()
+
+                Button {
+                    guard !isEnteringDemo else { return }
+                    isEnteringDemo = true
+                    Task {
+                        await model.enterDemo()
+                        isEnteringDemo = false
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            if isEnteringDemo {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .transition(.opacity)
+                            } else {
+                                Image(systemName: "map")
+                                    .font(.callout.weight(.medium))
+                                    .accessibilityHidden(true)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .frame(width: 16, height: 16)
+                        .animation(
+                            TrailMotion.resolved(TrailMotion.fade, reduceMotion: reduceMotion),
+                            value: isEnteringDemo
+                        )
+
+                        Text(isEnteringDemo ? "Opening Demo…" : "Explore Demo")
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.trailGhost)
+                .disabled(model.isBusy || model.connectionState == .loading || isEnteringDemo)
+
+                Toggle(isOn: Binding(
+                    get: { model.initialGeocodingOptIn },
+                    set: { model.setInitialGeocodingPreference($0) }
+                )) {
+                    Text("Resolve street addresses via Apple Maps")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(TrailStyle.inkSecondary)
+                }
+                .toggleStyle(.checkbox)
+
+                TrailDisclosure(title: "Advanced setup", isExpanded: $showingMoreOptions) {
+                    OnboardingOptionRow(
+                        symbol: "globe",
+                        title: "Choose browser / ChromeDriver…"
+                    ) {
+                        showingBrowserSetup = true
+                    }
+                }
+            }
+        }
+    }
+
+    private var loadingState: some View {
+        CalmCard(paddingAmount: 24, cornerRadius: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 34, height: 34)
+                        .background(TrailStyle.accentSoft, in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.pollStageMessage ?? "Restoring your session…")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(TrailStyle.ink)
+                        Text("Connecting to Google Find Hub")
+                            .font(.caption)
+                            .foregroundStyle(TrailStyle.accent)
+                    }
+                }
+
+                Text("Complete sign-in or wait while TagTrail reconnects to Google Find Hub.")
+                    .font(.callout)
+                    .foregroundStyle(TrailStyle.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button("Cancel", action: model.cancelProviderOperation)
+                    .buttonStyle(.trailSecondary)
+            }
+        }
+    }
+
+    private func statusBanner(_ status: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: model.statusIsError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                .font(.callout)
+                .foregroundStyle(model.statusIsError ? TrailStyle.statusError : TrailStyle.accent)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            Text(status)
+                .font(.callout)
+                .foregroundStyle(model.statusIsError ? TrailStyle.statusError : TrailStyle.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: model.dismissStatus) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.trailIcon)
+            .accessibilityLabel("Dismiss status message")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
+        .background(
+            model.statusIsError ? TrailStyle.statusError.opacity(0.08) : TrailStyle.surface,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    model.statusIsError ? TrailStyle.statusError.opacity(0.28) : TrailStyle.hairline,
+                    lineWidth: 1
+                )
+        }
+    }
+}
+
+private struct PrivacyNoteRow: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(TrailStyle.accent)
+                .frame(width: 22, alignment: .center)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(TrailStyle.ink)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(TrailStyle.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 12)
+    }
+}
+
+private struct OnboardingOptionRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let symbol: String
+    let title: String
+    var subtitle: String? = nil
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: subtitle == nil ? .center : .top, spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isHovered ? TrailStyle.accent : TrailStyle.inkMuted)
+                    .frame(width: 18, alignment: .center)
+                    .padding(.top, subtitle == nil ? 0 : 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(isHovered ? TrailStyle.ink : TrailStyle.inkSecondary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(TrailStyle.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isHovered ? TrailStyle.ink.opacity(0.05) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(OptionRowButtonStyle())
+        .onHover { over in
+            withAnimation(TrailMotion.resolved(TrailMotion.hover, reduceMotion: reduceMotion)) {
+                isHovered = over
             }
         }
     }
 }
 
-private struct GuaranteeRow: View {
-    let symbol: String
-    let text: String
+private struct OptionRowButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        Label {
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: symbol)
-                .foregroundStyle(TrailStyle.teal)
-                .frame(width: 16)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion || !configuration.isPressed ? 1 : 0.985)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .animation(
+                TrailMotion.resolved(TrailMotion.press, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }

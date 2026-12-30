@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TagTrail Self-Host</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login-screen" class="login-screen" hidden>
+    <form id="login-form" class="card login-card">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>TagTrail</h1>
+          <p class="muted">Private self-hosted instance</p>
+        </div>
+      </div>
+      <label class="field">
+        <span>Access token</span>
+        <input id="login-token" type="password" autocomplete="current-password" placeholder="Paste TAGTRAIL_ACCESS_TOKEN" required>
+      </label>
+      <p id="login-error" class="error-text" hidden></p>
+      <button type="submit" class="btn btn-primary">Unlock Workspace</button>
+    </form>
+  </div>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar">
+      <header class="sidebar-header">
+        <div class="brand-row">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-title">TagTrail</span>
+        </div>
+        <button id="open-connections" class="btn btn-ghost btn-sm" type="button">Accounts</button>
+      </header>
+
+      <div id="device-list" class="device-list" role="listbox" aria-label="Tracked devices"></div>
+
+      <footer class="sidebar-footer">
+        <a id="export-csv" class="btn btn-ghost btn-sm" href="/api/export.csv">Export CSV</a>
+        <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">Lock</button>
+      </footer>
+    </aside>
+
+    <main class="main-stage">
+      <div class="map-wrap">
+        <canvas id="map-canvas" class="map-canvas" aria-label="Tracker location map"></canvas>
+
+        <div class="map-top-controls">
+          <div class="window-pills" role="tablist" aria-label="History window">
+            <button data-window="1h" class="pill" type="button">1h</button>
+            <button data-window="24h" class="pill is-active" type="button">24h</button>
+            <button data-window="7d" class="pill" type="button">7d</button>
+            <button data-window="all" class="pill" type="button">All</button>
+          </div>
+          <div class="zoom-controls">
+            <button id="zoom-in" class="btn btn-surface btn-sm" type="button" aria-label="Zoom in">+</button>
+            <button id="zoom-out" class="btn btn-surface btn-sm" type="button" aria-label="Zoom out">−</button>
+            <button id="fit-trail" class="btn btn-surface btn-sm" type="button">Fit</button>
+          </div>
+        </div>
+
+        <section id="hero-card" class="hero-card" hidden>
+          <div class="hero-head">
+            <div>
+              <h2 id="hero-name">Select a device</h2>
+              <p id="hero-meta" class="muted mono"></p>
+            </div>
+            <span id="hero-network" class="badge"></span>
+          </div>
+          <div class="hero-actions">
+            <button id="locate-btn" class="btn btn-primary btn-sm" type="button">Locate Now</button>
+            <button id="sound-btn" class="btn btn-secondary btn-sm" type="button">Play Sound</button>
+            <button id="stop-sound-btn" class="btn btn-ghost btn-sm" type="button" hidden>Stop</button>
+          </div>
+        </section>
+
+        <p id="status-toast" class="status-toast" hidden></p>
+      </div>
+
+      <section class="timeline-pane">
+        <header class="timeline-header">
+          <h3>Sightings</h3>
+          <span id="sighting-count" class="muted mono">0</span>
+        </header>
+        <div id="sighting-list" class="sighting-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="connections-dialog" class="dialog">
+    <div class="dialog-header">
+      <h2>Connected Accounts</h2>
+      <button id="close-connections" class="btn btn-ghost btn-sm" type="button">Done</button>
+    </div>
+
+    <div class="dialog-section">
+      <div class="section-row">
+        <div>
+          <h3>Google Find Hub</h3>
+          <p id="google-status" class="muted">Trackers &amp; Android phones</p>
+        </div>
+        <div class="row-actions">
+          <button id="google-refresh" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+          <button id="google-disconnect" class="btn btn-danger btn-sm" type="button">Disconnect</button>
+        </div>
+      </div>
+      <label class="file-row">
+        <span>Import <code>secrets.json</code></span>
+        <input id="google-secrets-file" type="file" accept=".json,application/json">
+      </label>
+    </div>
+
+    <hr class="hairline">
+
+    <div class="dialog-section">
+      <div class="section-row">
+        <div>
+          <h3>Apple Find My</h3>
+          <p id="apple-status" class="muted">iPhones, Macs, Watches &amp; AirTags</p>
+        </div>
+        <div class="row-actions">
+          <button id="apple-refresh" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+          <button id="apple-disconnect" class="btn btn-danger btn-sm" type="button">Disconnect</button>
+        </div>
+      </div>
+
+      <form id="apple-login-form" class="inline-form">
+        <input id="apple-email" type="email" placeholder="Apple ID email" required>
+        <input id="apple-password" type="password" placeholder="Password" required>
+        <button class="btn btn-primary btn-sm" type="submit">Sign In</button>
+      </form>
+
+      <form id="apple-2fa-form" class="inline-form" hidden>
+        <input id="apple-2fa-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit 2FA code" required>
+        <button class="btn btn-primary btn-sm" type="submit">Verify 2FA</button>
+      </form>
+
+      <label class="file-row">
+        <span>Import AirTag <code>.plist</code> or <code>.json</code></span>
+        <input id="apple-accessory-file" type="file" accept=".plist,.json,application/json">
+      </label>
+      <ul id="apple-accessories" class="accessory-list"></ul>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

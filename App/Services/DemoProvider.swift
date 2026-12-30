@@ -15,9 +15,9 @@ struct DemoProvider: TrackerProvider {
     }
 
     func poll(device: TrackerDevice) async throws -> ProviderPollResult {
-        let locations: [(Double, Double, String, Int)] = device.canonicID == "demo-backpack"
-            ? [(37.7749, -122.4194, "Market Street", 90), (37.7761, -122.4172, "Yerba Buena Gardens", 34)]
-            : [(37.7694, -122.4862, "Lands End", 360), (37.7699, -122.4828, "Sutro Baths", 43), (37.7712, -122.4781, "Ocean Beach Trail", 11)]
+        let locations: [(Double, Double, String)] = device.canonicID == "demo-backpack"
+            ? [(37.7749, -122.4194, "Market Street"), (37.7761, -122.4172, "Yerba Buena Gardens")]
+            : [(37.7694, -122.4862, "Lands End"), (37.7699, -122.4828, "Sutro Baths"), (37.7712, -122.4781, "Ocean Beach Trail")]
         let now = Int64(clock.now.timeIntervalSince1970 * 1000)
         let rows = locations.enumerated().map { index, location in
             let age = Int64((locations.count - index) * 11 * 60_000)
@@ -39,5 +39,13 @@ struct DemoProvider: TrackerProvider {
             )
         }
         return ProviderPollResult(sightings: rows, rejectedCount: 0)
+    }
+
+    func startSound(device: TrackerDevice) async throws -> Bool {
+        true
+    }
+
+    func stopSound(device: TrackerDevice) async throws -> Bool {
+        true
     }
 }

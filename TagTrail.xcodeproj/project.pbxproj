@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		077B4058E324508B0BD62938 /* WorkerProcessClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6901EB49DB135D93039146 /* WorkerProcessClient.swift */; };
+		08F2A762127C6B1D94DD7E3D /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E87F65FF5286C37C25BD9941 /* NotificationService.swift */; };
 		0D751125D7D80D22348A88E6 /* TagTrailCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0D3AB9438CE365463EB7E116 /* TagTrailCore */; };
 		0D8E8A545EEA264F98182221 /* NativeServiceChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17537B8A612B9CBA793CA8D0 /* NativeServiceChecks.swift */; };
 		141014F1A1B667A985A20228 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CC6E12582E70F4F2760FA06 /* OnboardingView.swift */; };
@@ -31,14 +32,15 @@
 		6EC45F85979E455E0AC2B36B /* TagTrailApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87855B7D9F76E2A02618CC44 /* TagTrailApp.swift */; };
 		722920974431F0A5C101FB92 /* DatabaseOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4CE4782DE58CB1630BCE78B /* DatabaseOpener.swift */; };
 		79BA4957CE84BFE3C7309E62 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333A32412A5BEB341BF25CB7 /* AppModel.swift */; };
-		7AEBFF8F3618E61533A1B1C8 /* KeychainCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C915773884028D87427BF5 /* KeychainCredentialStore.swift */; };
 		7BAB1DA9A9276D7A455259A4 /* GeocodingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D288E3EE023903919761250 /* GeocodingService.swift */; };
 		9309B61E9BA84A860A28A9D9 /* protocol-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = 62D7FA5D2D4DB2F5FC1DA8B4 /* protocol-v1.json */; };
+		96889825375FD8A3356C5D9D /* LocalCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DC40747644857F13D30A69 /* LocalCredentialStore.swift */; };
 		A02B47D203CAA8D62E40A19E /* ServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C7D41B1148C87721C3D77A2 /* ServiceTests.swift */; };
 		B71ADAB022E99D6F3DA3177C /* BrowserSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B79D0849E8D25BD59E6A56F9 /* BrowserSetupView.swift */; };
 		BA847A51BE5AC5183AFAE0C0 /* Clock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C7923DD0B642B0FA2F2467A /* Clock.swift */; };
 		C1D86FB39213B9562CC2892D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACFC2EDB67F12970EBB44E80 /* SettingsView.swift */; };
 		D01C320BA5D0FFF6FA005450 /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4D3080E4C5A5978E043CA4C /* MainWorkspaceView.swift */; };
+		D785F2CA902473743277D39A /* GoogleWebSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0AF4B76FBE63E446DC1DEB2 /* GoogleWebSignInView.swift */; };
 		D84FE909C16B7CC4FBD28DA9 /* TagTrailCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9677FDC18B833B77B5DA0A1F /* TagTrailCore */; };
 		DB4D71557B088096A9058ED2 /* SightingInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B7863060FB9302B1F6EF557 /* SightingInspectorView.swift */; };
 		F2F8F99C830C3FC15AE2D81A /* protocol-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = 75F3FCD0445A9BD85A14888C /* protocol-v1.json */; };
@@ -59,6 +61,7 @@
 		08C8DF2AA0504D1ACC74D240 /* RootContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootContentView.swift; sourceTree = "<group>"; };
 		0CD50A7BAF0A8C6006225526 /* GoogleTrackerProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleTrackerProvider.swift; sourceTree = "<group>"; };
 		13EC1BF0F73D99480A19A91A /* AppSmokeRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSmokeRunner.swift; sourceTree = "<group>"; };
+		15DC40747644857F13D30A69 /* LocalCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCredentialStore.swift; sourceTree = "<group>"; };
 		17537B8A612B9CBA793CA8D0 /* NativeServiceChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeServiceChecks.swift; sourceTree = "<group>"; };
 		1B2253FD22D7EC31A9EB5BA8 /* DemoProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoProvider.swift; sourceTree = "<group>"; };
 		246E148DDE02C59313A54209 /* MapCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapCanvasView.swift; sourceTree = "<group>"; };
@@ -67,7 +70,6 @@
 		2C0993F13274DE5C4D40D76B /* TagTrailAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TagTrailAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2C7923DD0B642B0FA2F2467A /* Clock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Clock.swift; sourceTree = "<group>"; };
 		333A32412A5BEB341BF25CB7 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
-		37C915773884028D87427BF5 /* KeychainCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainCredentialStore.swift; sourceTree = "<group>"; };
 		3D288E3EE023903919761250 /* GeocodingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeocodingService.swift; sourceTree = "<group>"; };
 		3DAF731A8DE0667A93A5F341 /* worker-fixture.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "worker-fixture.sh"; sourceTree = "<group>"; };
 		4849701A9AE4424A6151B527 /* TagTrailCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TagTrailCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -91,6 +93,8 @@
 		C607D465ECA91931F1AD12B5 /* SightingTimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightingTimelineView.swift; sourceTree = "<group>"; };
 		CE425DE55C53C620FB90FB84 /* ProtocolFixtureChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolFixtureChecks.swift; sourceTree = "<group>"; };
 		DADBAA4BB28B0C3D71804D9C /* ObservationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObservationHistory.swift; sourceTree = "<group>"; };
+		E0AF4B76FBE63E446DC1DEB2 /* GoogleWebSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleWebSignInView.swift; sourceTree = "<group>"; };
+		E87F65FF5286C37C25BD9941 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		EB6901EB49DB135D93039146 /* WorkerProcessClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkerProcessClient.swift; sourceTree = "<group>"; };
 		FEA1D04C2E572C916C7ECECD /* ConnectivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectivityMonitor.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -176,7 +180,8 @@
 				1B2253FD22D7EC31A9EB5BA8 /* DemoProvider.swift */,
 				3D288E3EE023903919761250 /* GeocodingService.swift */,
 				0CD50A7BAF0A8C6006225526 /* GoogleTrackerProvider.swift */,
-				37C915773884028D87427BF5 /* KeychainCredentialStore.swift */,
+				15DC40747644857F13D30A69 /* LocalCredentialStore.swift */,
+				E87F65FF5286C37C25BD9941 /* NotificationService.swift */,
 				DADBAA4BB28B0C3D71804D9C /* ObservationHistory.swift */,
 				56E2FEC189B0445C30C7F15F /* PollCoordinator.swift */,
 				CE425DE55C53C620FB90FB84 /* ProtocolFixtureChecks.swift */,
@@ -191,6 +196,7 @@
 			isa = PBXGroup;
 			children = (
 				B79D0849E8D25BD59E6A56F9 /* BrowserSetupView.swift */,
+				E0AF4B76FBE63E446DC1DEB2 /* GoogleWebSignInView.swift */,
 				B4D3080E4C5A5978E043CA4C /* MainWorkspaceView.swift */,
 				246E148DDE02C59313A54209 /* MapCanvasView.swift */,
 				6CC6E12582E70F4F2760FA06 /* OnboardingView.swift */,
@@ -367,10 +373,12 @@
 				4115B7563F9AB320E012584F /* DemoProvider.swift in Sources */,
 				7BAB1DA9A9276D7A455259A4 /* GeocodingService.swift in Sources */,
 				27340382B49539C32615096A /* GoogleTrackerProvider.swift in Sources */,
-				7AEBFF8F3618E61533A1B1C8 /* KeychainCredentialStore.swift in Sources */,
+				D785F2CA902473743277D39A /* GoogleWebSignInView.swift in Sources */,
+				96889825375FD8A3356C5D9D /* LocalCredentialStore.swift in Sources */,
 				D01C320BA5D0FFF6FA005450 /* MainWorkspaceView.swift in Sources */,
 				560943EF6D0AF9A553E79E49 /* MapCanvasView.swift in Sources */,
 				0D8E8A545EEA264F98182221 /* NativeServiceChecks.swift in Sources */,
+				08F2A762127C6B1D94DD7E3D /* NotificationService.swift in Sources */,
 				320B99F5FF8A38FB139FEC96 /* ObservationHistory.swift in Sources */,
 				141014F1A1B667A985A20228 /* OnboardingView.swift in Sources */,
 				2B7E15BB9AC21E90E1BBE89E /* PollCoordinator.swift in Sources */,

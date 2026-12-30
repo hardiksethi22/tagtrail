@@ -38,6 +38,39 @@ enum ConnectionState: Equatable {
     }
 }
 
+enum MapStyleOption: String, CaseIterable, Identifiable, Sendable {
+    case standard, hybrid, imagery
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: "Standard"
+        case .hybrid: "Hybrid"
+        case .imagery: "Imagery"
+        }
+    }
+}
+
+enum GeocodingStatus: Equatable, Sendable {
+    case idle
+    case resolving
+    case rateLimited
+    case unavailable
+    case failed(String)
+}
+
+enum AppleAuthStep: Equatable, Sendable {
+    case idle
+    case authenticating
+    case requires2FA(method: String, message: String)
+    case authenticated
+}
+
+struct AppleAccessorySummary: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let model: String
+}
+
 private struct SemanticPlaceRecord: Codable {
     let label: String
     let latitude: Double
@@ -55,8 +88,10 @@ final class AppModel {
     private(set) var latestObservation: Sighting?
     private(set) var connectionState: ConnectionState = .notConnected
     private(set) var lastSuccessfulSyncMS: Int64?
+    private(set) var statusID: UUID?
     private(set) var statusMessage: String?
     private(set) var statusIsError = false
+    private(set) var pollingDeviceID: String?
     private(set) var isDemoMode = false
     private(set) var onboardingComplete = false
     private(set) var isGeocodingEnabled = false
@@ -70,50 +105,104 @@ final class AppModel {
     private(set) var searchQuery = ""
     private(set) var visibleGroups: [ObservationGroup] = []
     private(set) var filteredGroups: [ObservationGroup] = []
+    private(set) var deviceLatestSightings: [String: Sighting] = [:]
+    private(set) var deviceLatestLabels: [String: String] = [:]
+    private(set) var pollStageMessage: String?
+    private(set) var ringingDeviceID: String?
+    private(set) var soundBusyDeviceID: String?
+    private(set) var movementAlertsEnabled = false
+    var movementSensitivity: MovementAlertSensitivity = .balanced
     private(set) var mapFitToken = 0
     private(set) var mapFocusToken = 0
+    private(set) var searchFocusToken = 0
+    var mapStyle: MapStyleOption = .standard
+    var isInspectorPresented: Bool = false
+    var geocodingStatus: GeocodingStatus = .idle
+    var initialGeocodingOptIn = false
+    private(set) var appleConnected = false
+    private(set) var appleAccountEmail = ""
+    private(set) var appleAccessoryNames: [AppleAccessorySummary] = []
+    private(set) var appleAuthStep: AppleAuthStep = .idle
+    private(set) var appleAuthError: String?
+
+    private static let googleProfileID = "google-profile"
+    private static let appleProfileID = "apple-profile"
 
     @ObservationIgnored private let maxAddressCache = ObservationHistory.displayLimit
     @ObservationIgnored private let persistPreferences: Bool
     @ObservationIgnored private let clock: any TagTrailClock
-    @ObservationIgnored private let credentialStore = KeychainCredentialStore()
+    @ObservationIgnored private let credentialStore: LocalCredentialStore
     @ObservationIgnored private let worker: WorkerProcessClient
+    @ObservationIgnored private let appleWorker: WorkerProcessClient
     @ObservationIgnored private let coordinator: PollCoordinator
+    @ObservationIgnored private let notifier: any MovementNotificationDelivering
     @ObservationIgnored private let connectivityMonitor = ConnectivityMonitor()
+    @ObservationIgnored private let lifecycle = LifecycleResources()
     @ObservationIgnored private let applicationSupport: URL
     @ObservationIgnored private var database: Database?
     @ObservationIgnored private var provider: (any TrackerProvider)?
+    @ObservationIgnored private var appleProvider: AppleFindMyProvider?
+    @ObservationIgnored private var googleConnected = false
+    @ObservationIgnored private var activeAppleDeviceIDs: Set<String>?
+    @ObservationIgnored private var applePending2FAMethod: String?
+    @ObservationIgnored private var appleAuthGeneration = 0
     @ObservationIgnored private var profileID = ""
-    @ObservationIgnored private var schedulerTask: Task<Void, Never>?
-    @ObservationIgnored private var operationTask: Task<Void, Never>?
-    @ObservationIgnored private var deviceSelectionTask: Task<Void, Never>?
-    @ObservationIgnored private var historyWindowTask: Task<Void, Never>?
-    @ObservationIgnored private var cooldownTask: Task<Void, Never>?
-    @ObservationIgnored private var statusDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var restoreTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("restore", restoreTask) }
+    }
+    @ObservationIgnored private var schedulerTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("scheduler", schedulerTask) }
+    }
+    @ObservationIgnored private var operationTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("operation", operationTask) }
+    }
+    @ObservationIgnored private var deviceSelectionTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("deviceSelection", deviceSelectionTask) }
+    }
+    @ObservationIgnored private var historyWindowTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("historyWindow", historyWindowTask) }
+    }
+    @ObservationIgnored private var cooldownTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("cooldown", cooldownTask) }
+    }
+    @ObservationIgnored private var statusDismissTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("statusDismiss", statusDismissTask) }
+    }
+    @ObservationIgnored private var soundTimerTask: Task<Void, Never>? {
+        didSet { lifecycle.setTask("soundTimer", soundTimerTask) }
+    }
     @ObservationIgnored private var geocodingService: GeocodingService?
     @ObservationIgnored private var lastRetentionSweepMS: Int64 = 0
     @ObservationIgnored private var operationGeneration = 0
     @ObservationIgnored private var historyWindowGeneration = 0
-    @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
-    @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
+    @ObservationIgnored private var geocodingGeneration = 0
     @ObservationIgnored private var sleeping = false
+    @ObservationIgnored private var lastPollStageCode: String?
+    @ObservationIgnored private var pendingInitialGeocodingPreference: Bool?
+    @ObservationIgnored private var lastNotifiedSightingIDByDevice: [String: String] = [:]
+    @ObservationIgnored private var lastNotifiedAtMSByDevice: [String: Int64] = [:]
 
     init(
         clock: any TagTrailClock = SystemTagTrailClock(),
         supportDirectory: URL? = nil,
         restoreSessionOnLaunch: Bool = true,
-        persistPreferences: Bool? = nil
+        persistPreferences: Bool? = nil,
+        notifier: (any MovementNotificationDelivering)? = nil
     ) {
         self.clock = clock
         self.persistPreferences = persistPreferences ?? restoreSessionOnLaunch
         self.coordinator = PollCoordinator(clock: clock)
+        self.notifier = notifier ?? NotificationService()
         let support = supportDirectory
             ?? (try? FileManager.default.url(
                 for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
             ))?.appendingPathComponent("TagTrail", isDirectory: true)
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/TagTrail", isDirectory: true)
         self.applicationSupport = support
+        self.credentialStore = LocalCredentialStore(supportDirectory: support)
         self.worker = WorkerProcessClient(workingDirectory: support)
+        self.appleWorker = WorkerProcessClient.appleWorker(workingDirectory: support)
+        lifecycle.setConnectivityMonitor(connectivityMonitor)
         connectivityMonitor.start { [weak self] available in
             self?.networkAvailable = available
             if !available {
@@ -133,22 +222,25 @@ final class AppModel {
             if launchDemo {
                 Task { await enterDemo() }
             } else if UserDefaults.standard.bool(forKey: "TagTrail.onboardingComplete") {
-                Task { await restoreLiveConnection() }
+                startRestoreLiveConnection()
             }
         }
     }
 
     deinit {
-        schedulerTask?.cancel()
-        operationTask?.cancel()
-        deviceSelectionTask?.cancel()
-        historyWindowTask?.cancel()
-        cooldownTask?.cancel()
-        statusDismissTask?.cancel()
-        connectivityMonitor.stop()
-        memoryPressureSource?.cancel()
-        let center = NSWorkspace.shared.notificationCenter
-        workspaceObservers.forEach(center.removeObserver)
+        lifecycle.cleanup()
+    }
+
+    func shutdown() {
+        lifecycle.cleanup()
+        restoreTask = nil
+        schedulerTask = nil
+        operationTask = nil
+        deviceSelectionTask = nil
+        historyWindowTask = nil
+        cooldownTask = nil
+        statusDismissTask = nil
+        soundTimerTask = nil
     }
 
     var selectedDevice: TrackerDevice? { devices.first { $0.id == selectedDeviceID } }
@@ -162,39 +254,134 @@ final class AppModel {
         return observations.last ?? latestObservation
     }
     var canFocusSelectedSighting: Bool {
-        guard let selectedSighting else { return false }
-        if selectedSighting.latitude != nil, selectedSighting.longitude != nil { return true }
-        if let label = selectedSighting.semanticLabel {
-            return semanticPlaces.contains { $0.label == label }
+        selectedCoordinate != nil
+    }
+    var selectedCoordinate: (latitude: Double, longitude: Double)? {
+        guard let selectedSighting else { return nil }
+        if let lat = selectedSighting.latitude, let lon = selectedSighting.longitude {
+            return (lat, lon)
         }
-        return false
+        if let label = selectedSighting.semanticLabel,
+           let place = semanticPlaces.first(where: { $0.label == label }) {
+            return (place.latitude, place.longitude)
+        }
+        return nil
     }
     var selectedAddress: String? { selectedSighting.flatMap { addresses[$0.id] ?? $0.semanticLabel } }
+    var activeLatestSighting: Sighting? { latestObservation ?? selectedDevice.flatMap { deviceLatestSightings[$0.id] } }
+    var activeLatestLabel: String? {
+        if let latestObservation {
+            return addresses[latestObservation.id] ?? latestObservation.semanticLabel
+        }
+        if let id = selectedDevice?.id {
+            return deviceLatestLabels[id]
+        }
+        return nil
+    }
     var isShowingOutOfWindowEmptyState: Bool {
         observations.isEmpty && latestObservation != nil
     }
-    var modeLabel: String { isDemoMode ? "Demo Mode" : "Google Find Hub" }
+    var modeLabel: String {
+        if isDemoMode { return "Demo Mode" }
+        if googleConnected && appleConnected { return "Find Hub & Find My" }
+        if appleConnected { return "Apple Find My" }
+        return "Google Find Hub"
+    }
     var isBusy: Bool { connectionState == .polling }
     var filteredCountLabel: String {
         let cap = observations.count == ObservationHistory.displayLimit ? " (latest \(ObservationHistory.displayLimit) raw)" : ""
-        return "\(visibleGroups.count) \(simplified ? "groups" : "sightings") in \(historyWindow.rawValue)\(cap)"
+        let noun = simplified ? "groups" : "sightings"
+        if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "\(filteredGroups.count) of \(visibleGroups.count) \(noun) in \(historyWindow.rawValue)\(cap)"
+        }
+        return "\(visibleGroups.count) \(noun) in \(historyWindow.rawValue)\(cap)"
     }
     var canExportOrPoll: Bool { onboardingComplete && selectedDevice != nil }
+    var canPollNow: Bool {
+        selectedDeviceID != nil
+            && networkAvailable
+            && !isBusy
+            && connectionState != .authenticationRequired
+            && connectionState != .notConnected
+            && connectionState != .loading
+            && cooldownRemainingSeconds == 0
+    }
+    var canPlaySound: Bool {
+        onboardingComplete
+            && selectedDevice.map { !AppleFindMyProvider.isAirTag($0) } == true
+            && networkAvailable
+            && soundBusyDeviceID == nil
+            && connectionState != .authenticationRequired
+            && connectionState != .notConnected
+            && connectionState != .loading
+    }
+
+    func setMapStyle(_ style: MapStyleOption) {
+        mapStyle = style
+        guard let database else { return }
+        Task { [weak self] in
+            do {
+                try await database.setSetting(key: "map_style", value: style.rawValue)
+            } catch {
+                guard let self, self.database === database else { return }
+                self.setStatus("Could not save the map style preference.", isError: true)
+            }
+        }
+    }
+
+    func toggleInspector() {
+        isInspectorPresented.toggle()
+    }
+
+    func selectDeviceAndPoll(_ id: String) {
+        if id != selectedDeviceID {
+            selectDevice(id)
+        }
+        guard canPollNow else { return }
+        operationGeneration += 1
+        let generation = operationGeneration
+        let selectionTask = deviceSelectionTask
+        let previous = operationTask
+        previous?.cancel()
+        operationTask = Task {
+            await previous?.value
+            await selectionTask?.value
+            guard !Task.isCancelled, generation == operationGeneration, self.selectedDeviceID == id, self.canPollNow else { return }
+            await pollNow(expectedGeneration: generation)
+        }
+    }
 
     func enterDemo() async {
         operationGeneration += 1
-        schedulerTask?.cancel()
+        historyWindowGeneration += 1
+        geocodingGeneration += 1
+        let generation = operationGeneration
+        restoreTask?.cancel()
+        restoreTask = nil
+        let previousScheduler = schedulerTask
         schedulerTask = nil
-        operationTask?.cancel()
-        await operationTask?.value
+        previousScheduler?.cancel()
+        let previousOperation = operationTask
         operationTask = nil
+        previousOperation?.cancel()
+        let previousCooldown = cooldownTask
+        cooldownTask = nil
+        previousCooldown?.cancel()
         deviceSelectionTask?.cancel()
         deviceSelectionTask = nil
         historyWindowTask?.cancel()
         historyWindowTask = nil
+        await previousScheduler?.value
+        await previousOperation?.value
+        await previousCooldown?.value
+        guard !Task.isCancelled, generation == operationGeneration else { return }
+
+        await coordinator.reset()
+        clearTransientAndSettingsState()
         do {
             let demoURL = applicationSupport.appendingPathComponent("demo.sqlite")
             let demoDB = try await DatabaseOpener.open(url: demoURL)
+            guard !Task.isCancelled, generation == operationGeneration else { return }
             database = demoDB
             let demoProvider = DemoProvider(clock: clock)
             provider = demoProvider
@@ -208,49 +395,88 @@ final class AppModel {
             }
             try await demoDB.upsertProfile(id: profileID, provider: "demo", label: "Demo data")
             let found = try await demoProvider.discover()
+            guard !Task.isCancelled, generation == operationGeneration else { return }
             try await mergeDiscoveredDevices(found, profileID: profileID, prefix: "demo-", database: demoDB, preserveSelection: false)
-            try await coordinator.restoreCooldown(from: demoDB)
-            try await refreshObservations()
-            await loadSemanticPlaces()
-            try await loadSettings()
-            rebuildGroups()
-            connectionState = .ready
-            if let device = selectedDevice {
-                do {
-                    _ = try await coordinator.poll(device: device, provider: demoProvider, database: demoDB, manual: false)
-                } catch {
-                    show(error: error)
+            // Seed synthetic trails for any empty demo tracker so switching
+            // devices shows data right away without burning the 60s poll cooldown.
+            let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
+            for device in devices {
+                if try await demoDB.latestObservations(deviceID: device.id, limit: 1).isEmpty {
+                    let batch = try await demoProvider.poll(device: device)
+                    let inserted = try await demoDB.ingest(batch.sightings)
+                    try await demoDB.recordPoll(
+                        deviceID: device.id, attemptMS: nowMS, completedMS: nowMS,
+                        classification: inserted == 0 ? "no-new-data" : "success",
+                        insertedCount: inserted, errorCode: nil
+                    )
                 }
             }
-            try await refresh()
+            guard !Task.isCancelled, generation == operationGeneration else { return }
+            devices = try await demoDB.devices(profileID: profileID)
+            try await coordinator.restoreCooldown(from: demoDB)
+            try await loadSettings()
+            try await refreshObservations()
+            await refreshDeviceSummaries(in: demoDB)
+            await loadSemanticPlaces()
+            guard !Task.isCancelled, generation == operationGeneration else { return }
+            rebuildGroups()
+            connectionState = .ready
+            lastSuccessfulSyncMS = selectedDevice?.lastSuccessMS ?? nowMS
             await refreshCooldown()
             mapFitToken += 1
             startScheduler()
+        } catch is CancellationError {
+            return
         } catch {
+            guard generation == operationGeneration else { return }
             connectionState = .error("Demo data could not be loaded")
             setStatus("TagTrail could not initialize its separate demo history.", isError: true)
         }
     }
 
+    func fetchSecurityDomainUnlockURL() async throws -> URL {
+        let authProvider = GoogleTrackerProvider(credentials: credentialStore, transport: worker, clock: clock)
+        return try await authProvider.securityDomainUnlockURL()
+    }
+
+    func setInitialGeocodingPreference(_ enabled: Bool) {
+        initialGeocodingOptIn = enabled
+        pendingInitialGeocodingPreference = enabled
+    }
+
     func importGoogleCredentials(_ data: Data) async throws {
-        try KeychainCredentialStore.validate(data)
+        try LocalCredentialStore.validate(data)
         operationGeneration += 1
-        schedulerTask?.cancel()
+        let generation = operationGeneration
+        restoreTask?.cancel()
+        restoreTask = nil
+        let previousScheduler = schedulerTask
         schedulerTask = nil
-        operationTask?.cancel()
-        await operationTask?.value
+        previousScheduler?.cancel()
+        let previousOperation = operationTask
         operationTask = nil
+        previousOperation?.cancel()
+        let previousCooldown = cooldownTask
+        cooldownTask = nil
+        previousCooldown?.cancel()
         deviceSelectionTask?.cancel()
         deviceSelectionTask = nil
         historyWindowTask?.cancel()
         historyWindowTask = nil
+        await previousScheduler?.value
+        await previousOperation?.value
+        await previousCooldown?.value
+        guard !Task.isCancelled, generation == operationGeneration else { throw CancellationError() }
         try credentialStore.save(data)
         try credentialStore.deleteSetupUsername()
         isDemoMode = false
         if persistPreferences {
             UserDefaults.standard.set(false, forKey: "TagTrail.demoMode")
         }
-        try await activateGoogle(discover: true)
+        try await activateGoogle(discover: true, expectedGeneration: generation)
+        if selectedDevice != nil && latestObservation == nil && networkAvailable && cooldownRemainingSeconds == 0 && generation == operationGeneration {
+            startPollNow()
+        }
     }
 
     func connectGoogle(using browser: BrowserAuthentication? = nil) async {
@@ -266,20 +492,110 @@ final class AppModel {
             guard generation == operationGeneration else { return }
             let authProvider = GoogleTrackerProvider(credentials: credentialStore, transport: worker, clock: clock)
             connectionState = .loading
+            pollStageMessage = browser?.mode == .cdp
+                ? Self.stageDescription(for: "browser-authentication")
+                : "Signing in with Google…"
             setStatus(nil)
-            try await authProvider.authenticate(using: browser)
+            try await authProvider.authenticate(using: browser) { [weak self] stage in
+                let label = Self.stageDescription(for: stage)
+                Task { @MainActor in
+                    guard let self, self.operationGeneration == generation else { return }
+                    self.lastPollStageCode = stage
+                    self.pollStageMessage = label
+                }
+            }
             guard !Task.isCancelled, generation == operationGeneration else { return }
             try credentialStore.deleteSetupUsername()
             await coordinator.authenticationRepaired()
-            try await activateGoogle(discover: true)
+            try await activateGoogle(discover: true, expectedGeneration: generation)
+            pollStageMessage = nil
+            lastPollStageCode = nil
+            if selectedDevice != nil && latestObservation == nil && networkAvailable && cooldownRemainingSeconds == 0 {
+                await pollNow(expectedGeneration: generation)
+            }
         } catch is CancellationError {
+            pollStageMessage = nil
+            lastPollStageCode = nil
             guard generation == operationGeneration else { return }
-            connectionState = (returningToDemo || hadLiveConnection) ? .ready : .notConnected
-            setStatus("Authentication was cancelled. Local history is unchanged; any saved credential updates remain in Keychain.", isError: false)
+            connectionState = (returningToDemo || hadLiveConnection) ? (networkAvailable ? .ready : .offline) : .notConnected
+            setStatus("Authentication was cancelled. Local history is unchanged; any saved credential updates remain in encrypted local store.", isError: false)
             if returningToDemo || hadLiveConnection { startScheduler() }
         } catch {
+            pollStageMessage = nil
             guard generation == operationGeneration else { return }
             show(error: error)
+            lastPollStageCode = nil
+            if returningToDemo {
+                connectionState = .ready
+                startScheduler()
+            } else if hadLiveConnection {
+                startScheduler()
+            }
+        }
+    }
+
+    func startGoogleWebConnect(_ webAuth: WebAuthentication) {
+        operationGeneration += 1
+        let generation = operationGeneration
+        restoreTask?.cancel()
+        restoreTask = nil
+        let previousScheduler = schedulerTask
+        schedulerTask = nil
+        previousScheduler?.cancel()
+        let previousOperation = operationTask
+        previousOperation?.cancel()
+        operationTask = Task {
+            await previousScheduler?.value
+            await previousOperation?.value
+            guard !Task.isCancelled, generation == operationGeneration else { return }
+            await connectGoogle(usingWebAuth: webAuth)
+        }
+    }
+
+    func connectGoogle(usingWebAuth webAuth: WebAuthentication) async {
+        let generation = operationGeneration
+        let returningToDemo = isDemoMode
+        let hadLiveConnection = onboardingComplete && !isDemoMode
+        do {
+            let support = applicationSupport
+            try await Task.detached {
+                try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }.value
+            guard generation == operationGeneration else { return }
+            let authProvider = GoogleTrackerProvider(credentials: credentialStore, transport: worker, clock: clock)
+            connectionState = .loading
+            pollStageMessage = "Finishing Google sign-in…"
+            setStatus(nil)
+            try await authProvider.authenticate(usingWebAuth: webAuth) { [weak self] stage in
+                let label = Self.stageDescription(for: stage)
+                Task { @MainActor in
+                    guard let self, self.operationGeneration == generation else { return }
+                    self.lastPollStageCode = stage
+                    self.pollStageMessage = label
+                }
+            }
+            guard !Task.isCancelled, generation == operationGeneration else { return }
+            try credentialStore.deleteSetupUsername()
+            await coordinator.authenticationRepaired()
+            try await activateGoogle(discover: true, expectedGeneration: generation)
+            pollStageMessage = nil
+            lastPollStageCode = nil
+            if selectedDevice != nil && networkAvailable && cooldownRemainingSeconds == 0 {
+                await pollNow(expectedGeneration: generation)
+            }
+        } catch is CancellationError {
+            pollStageMessage = nil
+            lastPollStageCode = nil
+            guard generation == operationGeneration else { return }
+            connectionState = (returningToDemo || hadLiveConnection) ? (networkAvailable ? .ready : .offline) : .notConnected
+            setStatus("Authentication was cancelled. Local history is unchanged; any saved credential updates remain in encrypted local store.", isError: false)
+            if returningToDemo || hadLiveConnection { startScheduler() }
+        } catch {
+            pollStageMessage = nil
+            guard generation == operationGeneration else { return }
+            show(error: error)
+            lastPollStageCode = nil
             if returningToDemo {
                 connectionState = .ready
                 startScheduler()
@@ -292,11 +608,13 @@ final class AppModel {
     func startGoogleConnect(using browser: BrowserAuthentication) {
         operationGeneration += 1
         let generation = operationGeneration
-        schedulerTask?.cancel()
+        restoreTask?.cancel()
+        restoreTask = nil
         let previousScheduler = schedulerTask
         schedulerTask = nil
-        operationTask?.cancel()
+        previousScheduler?.cancel()
         let previousOperation = operationTask
+        previousOperation?.cancel()
         operationTask = Task {
             await previousScheduler?.value
             await previousOperation?.value
@@ -308,11 +626,13 @@ final class AppModel {
     func reconnectGoogle() {
         operationGeneration += 1
         let generation = operationGeneration
-        schedulerTask?.cancel()
+        restoreTask?.cancel()
+        restoreTask = nil
         let previousScheduler = schedulerTask
         schedulerTask = nil
-        operationTask?.cancel()
+        previousScheduler?.cancel()
         let previousOperation = operationTask
+        previousOperation?.cancel()
         operationTask = Task {
             await previousScheduler?.value
             await previousOperation?.value
@@ -322,17 +642,49 @@ final class AppModel {
     }
 
     func cancelProviderOperation() {
+        let wasPolling = connectionState == .polling
         operationGeneration += 1
         operationTask?.cancel()
         operationTask = nil
-        connectionState = (isDemoMode || onboardingComplete) ? .ready : .notConnected
-        setStatus("Authentication was cancelled. Local history is unchanged; any saved credential updates remain in Keychain.", isError: false)
+        pollStageMessage = nil
+        lastPollStageCode = nil
+        if isDemoMode || (onboardingComplete && database != nil) {
+            connectionState = networkAvailable ? .ready : .offline
+        } else {
+            connectionState = .notConnected
+        }
+        let message = wasPolling
+            ? "Operation was cancelled. Local history is unchanged."
+            : "Authentication was cancelled. Local history is unchanged; any saved credential updates remain in encrypted local store."
+        setStatus(message, isError: false)
         if onboardingComplete { startScheduler() }
     }
 
     func disconnectGoogle() async {
         do {
-            try await resetWorkspaceState(clearCredentials: true, notifyDisconnect: true)
+            try credentialStore.deleteConnectionItems()
+            googleConnected = false
+            provider = nil
+            if appleConnected {
+                let removedIDs = Set(devices.filter { $0.profileID != Self.appleProfileID }.map(\.id))
+                devices.removeAll { $0.profileID != Self.appleProfileID }
+                for id in removedIDs {
+                    deviceLatestSightings[id] = nil
+                    deviceLatestLabels[id] = nil
+                }
+                if let ringingDeviceID, removedIDs.contains(ringingDeviceID) {
+                    self.ringingDeviceID = nil
+                }
+                profileID = Self.appleProfileID
+                if let selectedDeviceID, removedIDs.contains(selectedDeviceID) {
+                    self.selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
+                    try? await refresh()
+                    await loadSemanticPlaces()
+                }
+                setStatus("Disconnected Google account. Apple Find My remains active; local history remains on this Mac.", isError: false, autoDismiss: true)
+            } else {
+                try await resetWorkspaceState(clearCredentials: true, notifyDisconnect: true)
+            }
         } catch {
             setStatus(error.localizedDescription, isError: true)
         }
@@ -344,38 +696,305 @@ final class AppModel {
         }
     }
 
+    // MARK: - Apple Find My
+
+    private func ensureAppleProvider() -> AppleFindMyProvider {
+        if let appleProvider { return appleProvider }
+        let created = AppleFindMyProvider(credentials: credentialStore, transport: appleWorker, clock: clock)
+        appleProvider = created
+        return created
+    }
+
+    func startAppleSignIn(email: String, password: String) async {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, !password.isEmpty else {
+            appleAuthStep = .idle
+            appleAuthError = "Enter your Apple Account email and password."
+            return
+        }
+        appleAuthGeneration += 1
+        let authGen = appleAuthGeneration
+        appleAuthError = nil
+        appleAuthStep = .authenticating
+        do {
+            let support = applicationSupport
+            try await Task.detached {
+                try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }.value
+            guard !Task.isCancelled, authGen == appleAuthGeneration else { return }
+            let ap = ensureAppleProvider()
+            let outcome = try await ap.login(email: trimmedEmail, password: password)
+            guard !Task.isCancelled, authGen == appleAuthGeneration else { return }
+            appleAccountEmail = outcome.email ?? trimmedEmail
+            switch outcome.status {
+            case .requires2FA:
+                let method = outcome.method ?? "trusted_device"
+                applePending2FAMethod = method
+                let message = outcome.message ?? (method == "sms"
+                    ? "Enter the verification code sent via SMS."
+                    : "Enter the 6-digit verification code sent to your Apple devices.")
+                appleAuthStep = .requires2FA(method: method, message: message)
+            case .authenticated:
+                applePending2FAMethod = nil
+                try await activateAppleWorkspace(discover: true, allowLocalFallbackOnDiscoverError: false)
+                guard authGen == appleAuthGeneration else { return }
+                appleAuthStep = .authenticated
+            }
+        } catch is CancellationError {
+            guard authGen == appleAuthGeneration else { return }
+            appleAuthStep = appleConnected ? .authenticated : .idle
+        } catch {
+            guard authGen == appleAuthGeneration else { return }
+            appleAuthStep = .idle
+            appleAuthError = error.localizedDescription
+        }
+    }
+
+    func submitApple2FA(code: String) async {
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCode.isEmpty else {
+            appleAuthError = "Enter the 6-digit verification code."
+            return
+        }
+        let previousStep = appleAuthStep
+        appleAuthGeneration += 1
+        let authGen = appleAuthGeneration
+        appleAuthError = nil
+        appleAuthStep = .authenticating
+        do {
+            let ap = ensureAppleProvider()
+            let outcome = try await ap.submit2FA(code: trimmedCode, method: applePending2FAMethod)
+            guard !Task.isCancelled, authGen == appleAuthGeneration else { return }
+            if let email = outcome.email, !email.isEmpty {
+                appleAccountEmail = email
+            }
+            switch outcome.status {
+            case .requires2FA:
+                let method = outcome.method ?? applePending2FAMethod ?? "trusted_device"
+                applePending2FAMethod = method
+                let message = outcome.message ?? "Enter the 6-digit verification code."
+                appleAuthStep = .requires2FA(method: method, message: message)
+            case .authenticated:
+                applePending2FAMethod = nil
+                try await activateAppleWorkspace(discover: true, allowLocalFallbackOnDiscoverError: false)
+                guard authGen == appleAuthGeneration else { return }
+                appleAuthStep = .authenticated
+            }
+        } catch is CancellationError {
+            guard authGen == appleAuthGeneration else { return }
+            appleAuthStep = previousStep
+        } catch {
+            guard authGen == appleAuthGeneration else { return }
+            appleAuthError = error.localizedDescription
+            if case .requires2FA = previousStep {
+                appleAuthStep = previousStep
+            } else {
+                appleAuthStep = .idle
+            }
+        }
+    }
+
+    func importAppleAccessoryFile(at url: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let resolved = url.resolvingSymlinksInPath()
+        let values = try resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size <= AppleFindMyProvider.maxRawAccessoryBytes else {
+            throw CredentialStoreError.invalidBundle
+        }
+        let data = try Data(contentsOf: resolved, options: [.mappedIfSafe])
+        let ap = ensureAppleProvider()
+        _ = try await ap.parseAccessory(filename: url.lastPathComponent, data: data)
+        appleAccessoryNames = try ap.listAccessories()
+        if appleConnected {
+            await refreshAppleDevices()
+        }
+        setStatus("Imported AirTag accessory key file.", isError: false, autoDismiss: true)
+    }
+
+    func removeAppleAccessory(id: String) async {
+        do {
+            let ap = ensureAppleProvider()
+            try ap.removeAccessory(id: id)
+            appleAccessoryNames = (try? ap.listAccessories()) ?? []
+            let normalizedID = id.hasPrefix("airtag:") ? "apple-\(id)" : "apple-airtag:\(id)"
+            let removedIDs = Set(devices.filter {
+                $0.profileID == Self.appleProfileID && ($0.id == normalizedID || $0.canonicID == id || $0.canonicID == "airtag:\(id)")
+            }.map(\.id))
+            if !removedIDs.isEmpty {
+                if var active = activeAppleDeviceIDs {
+                    active.subtract(removedIDs)
+                    activeAppleDeviceIDs = active
+                } else {
+                    activeAppleDeviceIDs = Set(devices.filter { $0.profileID == Self.appleProfileID && !removedIDs.contains($0.id) }.map(\.id))
+                }
+                devices.removeAll { removedIDs.contains($0.id) }
+                for removedID in removedIDs {
+                    deviceLatestSightings[removedID] = nil
+                    deviceLatestLabels[removedID] = nil
+                }
+                if let selectedDeviceID, removedIDs.contains(selectedDeviceID) {
+                    self.selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
+                    try? await refresh()
+                    await loadSemanticPlaces()
+                }
+            }
+            if appleConnected && networkAvailable {
+                await refreshAppleDevices()
+            }
+        } catch {
+            setStatus("Could not remove the AirTag accessory: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func disconnectApple() async {
+        appleAuthGeneration += 1
+        do {
+            try credentialStore.deleteAppleItems()
+            appleConnected = false
+            appleAccountEmail = ""
+            appleAccessoryNames = []
+            appleAuthStep = .idle
+            appleAuthError = nil
+            applePending2FAMethod = nil
+            appleProvider = nil
+            activeAppleDeviceIDs = nil
+            if googleConnected {
+                let removedIDs = Set(devices.filter { $0.profileID == Self.appleProfileID }.map(\.id))
+                devices.removeAll { $0.profileID == Self.appleProfileID }
+                for id in removedIDs {
+                    deviceLatestSightings[id] = nil
+                    deviceLatestLabels[id] = nil
+                }
+                if let ringingDeviceID, removedIDs.contains(ringingDeviceID) {
+                    self.ringingDeviceID = nil
+                }
+                if let selectedDeviceID, removedIDs.contains(selectedDeviceID) {
+                    self.selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
+                    try? await refresh()
+                    await loadSemanticPlaces()
+                }
+                setStatus("Disconnected Apple Find My. Local history remains on this Mac.", isError: false, autoDismiss: true)
+            } else if isDemoMode {
+                setStatus("Disconnected Apple Find My.", isError: false, autoDismiss: true)
+            } else {
+                try await resetWorkspaceState(clearCredentials: false, notifyDisconnect: false)
+                setStatus("Disconnected Apple Find My. Local history remains on this Mac.", isError: false, autoDismiss: true)
+            }
+        } catch {
+            setStatus(error.localizedDescription, isError: true)
+        }
+    }
+
+    func refreshAppleDevices() async {
+        guard appleConnected else { return }
+        do {
+            let ap = ensureAppleProvider()
+            appleAccessoryNames = (try? ap.listAccessories()) ?? appleAccessoryNames
+            let found = try await ap.discover()
+            guard let database, !isDemoMode else { return }
+            try await database.upsertProfile(id: Self.appleProfileID, provider: "apple-find-my", label: "Apple Find My")
+            activeAppleDeviceIDs = Set(found.map { "apple-\($0.canonicID)" })
+            try await mergeDiscoveredDevices(
+                found,
+                profileID: Self.appleProfileID,
+                prefix: "apple-",
+                database: database,
+                preserveSelection: true,
+                mergeIntoExisting: true
+            )
+            await refreshDeviceSummaries(in: database)
+            if selectedDeviceID != nil {
+                try? await refreshObservations()
+            }
+            appleAuthError = nil
+        } catch {
+            appleAuthError = error.localizedDescription
+            setStatus("Could not refresh Apple Find My devices: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func resetAppleAuthFlow() {
+        appleAuthGeneration += 1
+        applePending2FAMethod = nil
+        appleAuthStep = appleConnected ? .authenticated : .idle
+        appleAuthError = nil
+    }
+
+    private func clearTransientAndSettingsState() {
+        addresses = [:]
+        deviceLatestSightings = [:]
+        deviceLatestLabels = [:]
+        observations = []
+        latestObservation = nil
+        semanticPlaces = []
+        visibleGroups = []
+        filteredGroups = []
+        selectedSightingID = nil
+        lastSuccessfulSyncMS = nil
+        cooldownRemainingSeconds = 0
+        lastRetentionSweepMS = 0
+        geocodingStatus = .idle
+        pollStageMessage = nil
+        lastPollStageCode = nil
+        ringingDeviceID = nil
+        soundBusyDeviceID = nil
+        soundTimerTask?.cancel()
+        soundTimerTask = nil
+        movementAlertsEnabled = false
+        movementSensitivity = .balanced
+        lastNotifiedSightingIDByDevice = [:]
+        lastNotifiedAtMSByDevice = [:]
+        searchQuery = ""
+        pollingIntervalMinutes = 15
+        retentionDays = 90
+        simplified = true
+        isGeocodingEnabled = false
+        mapStyle = .standard
+    }
+
     private func resetWorkspaceState(clearCredentials: Bool, notifyDisconnect: Bool) async throws {
         operationGeneration += 1
         historyWindowGeneration += 1
-        schedulerTask?.cancel()
+        geocodingGeneration += 1
+        restoreTask?.cancel()
+        restoreTask = nil
+        let previousScheduler = schedulerTask
         schedulerTask = nil
-        operationTask?.cancel()
-        await operationTask?.value
+        previousScheduler?.cancel()
+        let previousOperation = operationTask
         operationTask = nil
+        previousOperation?.cancel()
+        let previousCooldown = cooldownTask
+        cooldownTask = nil
+        previousCooldown?.cancel()
         deviceSelectionTask?.cancel()
         deviceSelectionTask = nil
         historyWindowTask?.cancel()
         historyWindowTask = nil
-        cooldownTask?.cancel()
-        cooldownTask = nil
+        await previousScheduler?.value
+        await previousOperation?.value
+        await previousCooldown?.value
         if clearCredentials {
             try credentialStore.deleteConnectionItems()
         }
+        await coordinator.reset()
         database = nil
         provider = nil
+        appleProvider = nil
+        googleConnected = false
+        appleConnected = false
+        activeAppleDeviceIDs = nil
+        applePending2FAMethod = nil
+        appleAuthGeneration += 1
+        appleAuthStep = .idle
+        appleAuthError = nil
         geocodingService = nil
         devices = []
-        observations = []
-        latestObservation = nil
-        semanticPlaces = []
-        addresses = [:]
-        visibleGroups = []
-        filteredGroups = []
         selectedDeviceID = nil
-        selectedSightingID = nil
-        lastSuccessfulSyncMS = nil
-        cooldownRemainingSeconds = 0
-        searchQuery = ""
+        isInspectorPresented = false
+        clearTransientAndSettingsState()
         onboardingComplete = false
         isDemoMode = false
         if persistPreferences {
@@ -411,10 +1030,19 @@ final class AppModel {
     }
 
     func deleteHistory() async {
-        guard let database else { return }
+        guard let database, let targetDeviceID = selectedDeviceID else { return }
         do {
-            try await database.deleteHistory(deviceID: selectedDeviceID)
-            try await refresh()
+            try await database.deleteHistory(deviceID: targetDeviceID)
+            guard self.database === database else { return }
+            deviceLatestSightings[targetDeviceID] = nil
+            deviceLatestLabels[targetDeviceID] = nil
+            if selectedDeviceID == targetDeviceID {
+                addresses.removeAll()
+                selectedSightingID = nil
+                geocodingGeneration += 1
+                geocodingStatus = .idle
+            }
+            try await refresh(expectedDeviceID: targetDeviceID)
             setStatus("Deleted local history for the selected tracker.", isError: false, autoDismiss: true)
         } catch {
             setStatus("Could not delete local history.", isError: true)
@@ -427,15 +1055,20 @@ final class AppModel {
         historyWindowTask?.cancel()
         historyWindowTask = nil
         historyWindowGeneration += 1
+        geocodingGeneration += 1
+        geocodingStatus = .idle
         selectedDeviceID = id
         selectedSightingID = nil
-        observations = []
-        latestObservation = nil
-        semanticPlaces = []
-        addresses = [:]
-        visibleGroups = []
-        filteredGroups = []
-        lastSuccessfulSyncMS = nil
+        if id == nil {
+            observations = []
+            latestObservation = nil
+            semanticPlaces = []
+            addresses = [:]
+            visibleGroups = []
+            filteredGroups = []
+            lastSuccessfulSyncMS = nil
+            return
+        }
         let requestedID = id
         let requestedWindow = historyWindow
         let generation = historyWindowGeneration
@@ -450,6 +1083,13 @@ final class AppModel {
                 return
             } catch {
                 if selectedDeviceID == requestedID {
+                    observations = []
+                    latestObservation = nil
+                    semanticPlaces = []
+                    addresses = [:]
+                    visibleGroups = []
+                    filteredGroups = []
+                    lastSuccessfulSyncMS = nil
                     setStatus("Could not load this tracker's local history.", isError: true)
                 }
             }
@@ -458,6 +1098,8 @@ final class AppModel {
 
     func selectSighting(_ id: String?) {
         selectedSightingID = id
+        geocodingGeneration += 1
+        geocodingStatus = .idle
         Task { await updateAddress() }
     }
 
@@ -469,6 +1111,10 @@ final class AppModel {
         mapFitToken += 1
     }
 
+    func requestSearchFocus() {
+        searchFocusToken += 1
+    }
+
     func setSearchQuery(_ query: String) {
         searchQuery = query
         filteredGroups = Self.filterGroups(visibleGroups, query: searchQuery, addresses: addresses)
@@ -477,6 +1123,7 @@ final class AppModel {
     func dismissStatus() {
         statusDismissTask?.cancel()
         statusDismissTask = nil
+        statusID = nil
         statusMessage = nil
         statusIsError = false
     }
@@ -520,6 +1167,10 @@ final class AppModel {
         await historyWindowTask?.value
     }
 
+    func waitForDeviceSelectionTask() async {
+        await deviceSelectionTask?.value
+    }
+
     func jumpToLatestSightingWindow() async {
         guard let latest = latestObservation else { return }
         let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
@@ -539,18 +1190,37 @@ final class AppModel {
     }
 
     func pollNow(expectedGeneration: Int? = nil) async {
-        guard let device = selectedDevice, let provider, let database else { return }
+        guard let device = selectedDevice, let deviceProvider = provider(for: device), let database else { return }
         let generation = expectedGeneration ?? operationGeneration
         guard networkAvailable else {
             connectionState = .offline
             setStatus("The Mac is offline. Polling will resume when network connectivity returns.", isError: true)
             return
         }
+        let initialStage = device.profileID == Self.appleProfileID ? "apple-polling" : "fcm-connecting"
         connectionState = .polling
+        pollingDeviceID = device.id
+        lastPollStageCode = initialStage
+        pollStageMessage = Self.stageDescription(for: initialStage)
         setStatus(nil)
         do {
-            let outcome = try await coordinator.poll(device: device, provider: provider, database: database, manual: true)
-            guard !Task.isCancelled, generation == operationGeneration, onboardingComplete else { return }
+            let outcome = try await coordinator.poll(device: device, provider: deviceProvider, database: database, manual: true) { [weak self] stage in
+                let label = Self.stageDescription(for: stage)
+                Task { @MainActor in
+                    guard let self, self.operationGeneration == generation, self.connectionState == .polling else { return }
+                    self.lastPollStageCode = stage
+                    self.pollStageMessage = label
+                }
+            }
+            guard !Task.isCancelled, generation == operationGeneration, onboardingComplete else {
+                pollingDeviceID = nil
+                pollStageMessage = nil
+                lastPollStageCode = nil
+                return
+            }
+            pollingDeviceID = nil
+            pollStageMessage = nil
+            lastPollStageCode = nil
             connectionState = outcome.insertedCount == 0 ? .noNewData : .ready
             if outcome.rejectedCount > 0 {
                 setStatus("\(outcome.rejectedCount) invalid report(s) were rejected; valid reports were retained.", isError: false)
@@ -561,15 +1231,224 @@ final class AppModel {
             }
             lastSuccessfulSyncMS = Int64(clock.now.timeIntervalSince1970 * 1000)
             try await refresh()
+            if outcome.insertedCount > 0 && movementAlertsEnabled {
+                await evaluateMovementAlert(for: device, in: database)
+            }
             await refreshCooldown()
         } catch is CancellationError {
+            pollingDeviceID = nil
+            pollStageMessage = nil
+            lastPollStageCode = nil
             guard generation == operationGeneration, onboardingComplete, self.database != nil else { return }
-            connectionState = .ready
+            connectionState = networkAvailable ? .ready : .offline
         } catch {
+            pollingDeviceID = nil
+            pollStageMessage = nil
             guard generation == operationGeneration, onboardingComplete, self.database != nil else { return }
             show(error: error)
+            lastPollStageCode = nil
             await refreshCooldown()
         }
+    }
+
+    func toggleSoundForSelectedDevice() {
+        guard let deviceID = selectedDeviceID else { return }
+        if ringingDeviceID == deviceID {
+            Task { await stopSound(deviceID: deviceID) }
+        } else {
+            Task { await startSound(deviceID: deviceID) }
+        }
+    }
+
+    func startSound(deviceID: String? = nil) async {
+        guard let targetID = deviceID ?? selectedDeviceID,
+              let device = devices.first(where: { $0.id == targetID }),
+              let deviceProvider = provider(for: device),
+              onboardingComplete,
+              connectionState != .authenticationRequired,
+              connectionState != .notConnected,
+              connectionState != .loading else { return }
+        if AppleFindMyProvider.isAirTag(device) {
+            setStatus("Apple does not support ringing AirTags over the cloud.", isError: true)
+            return
+        }
+        guard networkAvailable else {
+            setStatus("The Mac is offline. Connect to the internet to play sound on \(device.name).", isError: true)
+            return
+        }
+        guard soundBusyDeviceID == nil else { return }
+        let generation = operationGeneration
+        soundTimerTask?.cancel()
+        soundTimerTask = nil
+        soundBusyDeviceID = device.id
+        let stage = device.profileID == Self.appleProfileID ? "apple-sound-requested" : "sound-requested"
+        setStatus(Self.stageDescription(for: stage), isError: false)
+        defer {
+            if soundBusyDeviceID == device.id {
+                soundBusyDeviceID = nil
+            }
+        }
+        do {
+            let acknowledged = try await deviceProvider.startSound(device: device)
+            guard !Task.isCancelled, generation == operationGeneration, onboardingComplete else { return }
+            if device.profileID != Self.appleProfileID {
+                ringingDeviceID = device.id
+                soundTimerTask?.cancel()
+                soundTimerTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(60))
+                    guard !Task.isCancelled, let self, self.ringingDeviceID == device.id else { return }
+                    self.ringingDeviceID = nil
+                    self.soundTimerTask = nil
+                }
+            }
+            let message = acknowledged
+                ? "Playing sound on \(device.name)."
+                : "Sound command sent to \(device.name) (no acknowledgment yet)."
+            setStatus(message, isError: false, autoDismiss: true)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == operationGeneration else { return }
+            setStatus("Could not play sound on \(device.name): \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func stopSound(deviceID: String? = nil) async {
+        guard let targetID = deviceID ?? ringingDeviceID ?? selectedDeviceID,
+              let device = devices.first(where: { $0.id == targetID }),
+              let deviceProvider = provider(for: device),
+              onboardingComplete,
+              connectionState != .authenticationRequired,
+              connectionState != .notConnected,
+              connectionState != .loading else { return }
+        guard networkAvailable else {
+            setStatus("The Mac is offline. Connect to the internet to stop sound on \(device.name).", isError: true)
+            return
+        }
+        guard soundBusyDeviceID == nil else { return }
+        let generation = operationGeneration
+        soundTimerTask?.cancel()
+        soundTimerTask = nil
+        soundBusyDeviceID = device.id
+        setStatus(Self.stageDescription(for: "stop-sound-requested"), isError: false)
+        defer {
+            if soundBusyDeviceID == device.id {
+                soundBusyDeviceID = nil
+            }
+        }
+        do {
+            let acknowledged = try await deviceProvider.stopSound(device: device)
+            guard !Task.isCancelled, generation == operationGeneration, onboardingComplete else { return }
+            if ringingDeviceID == device.id {
+                ringingDeviceID = nil
+            }
+            let message = acknowledged
+                ? "Stopped sound on \(device.name)."
+                : "Stop sound command sent to \(device.name) (no acknowledgment yet)."
+            setStatus(message, isError: false, autoDismiss: true)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == operationGeneration else { return }
+            setStatus("Could not stop sound on \(device.name): \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func setMovementAlertsEnabled(_ enabled: Bool) async {
+        if enabled {
+            let authorized = await notifier.requestAuthorization()
+            if !authorized {
+                movementAlertsEnabled = false
+                if let database {
+                    try? await database.setSetting(key: "notifications.movement_enabled", value: "false")
+                }
+                setStatus("Enable notifications for TagTrail in System Settings to receive movement alerts.", isError: true)
+                return
+            }
+        }
+        guard let database else {
+            movementAlertsEnabled = enabled
+            return
+        }
+        do {
+            try await database.setSetting(key: "notifications.movement_enabled", value: enabled ? "true" : "false")
+            movementAlertsEnabled = enabled
+            setStatus(enabled ? "Movement alerts enabled." : "Movement alerts disabled.", isError: false, autoDismiss: true)
+        } catch {
+            setStatus("Could not save the movement alert preference.", isError: true)
+        }
+    }
+
+    func setMovementSensitivity(_ value: MovementAlertSensitivity) async {
+        guard let database else {
+            movementSensitivity = value
+            return
+        }
+        do {
+            try await database.setSetting(key: "notifications.movement_sensitivity", value: value.rawValue)
+            movementSensitivity = value
+        } catch {
+            setStatus("Could not save the movement alert sensitivity.", isError: true)
+        }
+    }
+
+    func sendTestMovementNotification() {
+        let sensitivityLabel = movementSensitivity.label
+        Task { [weak self] in
+            guard let self else { return }
+            let authorized = await self.notifier.requestAuthorization()
+            guard authorized else {
+                self.setStatus("Notifications are unavailable or not authorized for TagTrail.", isError: true)
+                return
+            }
+            await self.notifier.send(
+                title: "TagTrail Test Alert",
+                body: "Movement alerts are active (\(sensitivityLabel)).",
+                identifier: "tagtrail-test-\(UUID().uuidString)"
+            )
+            self.setStatus("Sent a test movement alert.", isError: false, autoDismiss: true)
+        }
+    }
+
+    private func evaluateMovementAlert(for device: TrackerDevice, in database: Database) async {
+        guard movementAlertsEnabled else { return }
+        let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
+        let sinceMS = nowMS - movementSensitivity.windowMS
+        guard let recent = try? await database.latestObservations(deviceID: device.id, sinceMS: sinceMS, limit: 200) else {
+            return
+        }
+        let lastSightingKey = "notifications.last_sighting.\(device.id)"
+        let lastTimeKey = "notifications.last_at_ms.\(device.id)"
+        let lastSightingID: String?
+        if let cached = lastNotifiedSightingIDByDevice[device.id] {
+            lastSightingID = cached
+        } else {
+            lastSightingID = try? await database.setting(key: lastSightingKey)
+        }
+        let lastAtMS: Int64?
+        if let cached = lastNotifiedAtMSByDevice[device.id] {
+            lastAtMS = cached
+        } else {
+            lastAtMS = (try? await database.setting(key: lastTimeKey)).flatMap(Int64.init)
+        }
+        guard let alert = MovementDetector.detect(
+            device: device,
+            sightings: recent,
+            sensitivity: movementSensitivity,
+            lastNotifiedSightingID: lastSightingID,
+            lastNotifiedAtMS: lastAtMS,
+            nowMS: nowMS
+        ) else { return }
+        lastNotifiedSightingIDByDevice[device.id] = alert.latestSightingID
+        lastNotifiedAtMSByDevice[device.id] = nowMS
+        try? await database.setSetting(key: lastSightingKey, value: alert.latestSightingID)
+        try? await database.setSetting(key: lastTimeKey, value: String(nowMS))
+        let meters = Int(alert.distanceMeters.rounded())
+        await notifier.send(
+            title: "\(alert.deviceName) moved",
+            body: "\(alert.reason) (~\(meters) m).",
+            identifier: "tagtrail-move-\(alert.deviceID)-\(alert.latestSightingID)"
+        )
     }
 
     func startPollNow() {
@@ -597,12 +1476,15 @@ final class AppModel {
             expectedHistoryGeneration: expectedHistoryGeneration
         )
         if let database, let targetID, selectedDeviceID == targetID {
-            let currentDevices = try await database.devices(profileID: profileID)
+            let currentDevices = isDemoMode
+                ? try await database.devices(profileID: profileID)
+                : try await loadLiveDevices(in: database)
             guard !Task.isCancelled, selectedDeviceID == targetID else { return }
             devices = currentDevices
             if let row = currentDevices.first(where: { $0.id == targetID }) {
                 lastSuccessfulSyncMS = row.lastSuccessMS
             }
+            await refreshDeviceSummaries(in: database)
         }
     }
 
@@ -611,7 +1493,9 @@ final class AppModel {
         do {
             try await database.setTracking(deviceID: deviceID, enabled: enabled)
             if enabled { await coordinator.resumeDevice(deviceID) }
-            devices = try await database.devices(profileID: profileID)
+            devices = isDemoMode
+                ? try await database.devices(profileID: profileID)
+                : try await loadLiveDevices(in: database)
         } catch {
             setStatus("Could not update tracking selection.", isError: true)
         }
@@ -668,22 +1552,97 @@ final class AppModel {
         await updateAddress()
     }
 
+    func enableGeocodingAndResolve() async {
+        if !isGeocodingEnabled {
+            await setGeocodingEnabled(true)
+        } else {
+            await updateAddress()
+        }
+    }
+
+    func copySelectedCoordinates() {
+        guard let coord = selectedCoordinate else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(String(format: "%.6f, %.6f", coord.latitude, coord.longitude), forType: .string)
+        setStatus("Copied coordinates to clipboard.", isError: false, autoDismiss: true)
+    }
+
+    func openSelectedInAppleMaps() {
+        guard let coord = selectedCoordinate else { return }
+        let label = selectedDevice?.name ?? "TagTrail Tracker"
+        var components = URLComponents(string: "https://maps.apple.com/")
+        components?.queryItems = [
+            URLQueryItem(name: "ll", value: String(format: "%.6f,%.6f", coord.latitude, coord.longitude)),
+            URLQueryItem(name: "q", value: label),
+        ]
+        if let url = components?.url {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func updateAddress() async {
-        guard let sighting = selectedSighting else { return }
+        guard let sighting = selectedSighting else {
+            geocodingStatus = .idle
+            return
+        }
         if isDemoMode {
+            geocodingStatus = .idle
             if let value = sighting.semanticLabel {
                 mergeCachedAddresses([sighting.id: value])
             }
             return
         }
-        guard let service = geocodingService else { return }
+        guard let service = geocodingService, isGeocodingEnabled else {
+            geocodingStatus = .idle
+            return
+        }
+        if let label = sighting.semanticLabel, !label.isEmpty {
+            geocodingStatus = .idle
+            mergeCachedAddresses([sighting.id: label])
+            return
+        }
+        guard sighting.kind == .geographic, sighting.latitude != nil, sighting.longitude != nil else {
+            geocodingStatus = .idle
+            return
+        }
+        geocodingGeneration += 1
+        let generation = geocodingGeneration
+        let sightingID = sighting.id
         do {
-            if let value = try await service.address(for: sighting, enabled: isGeocodingEnabled, demo: false) {
-                mergeCachedAddresses([sighting.id: value])
+            let resolution = try await service.resolveAddress(
+                for: sighting,
+                enabled: isGeocodingEnabled,
+                demo: false,
+                onStartResolving: { [weak self] in
+                    Task { @MainActor in
+                        guard let self,
+                              self.geocodingGeneration == generation,
+                              self.selectedSighting?.id == sightingID else { return }
+                        self.geocodingStatus = .resolving
+                    }
+                }
+            )
+            guard !Task.isCancelled,
+                  self.geocodingGeneration == generation,
+                  self.selectedSighting?.id == sightingID else { return }
+            switch resolution {
+            case .resolved(let value):
+                mergeCachedAddresses([sightingID: value])
+                geocodingStatus = .idle
+            case .rateLimited:
+                geocodingStatus = .rateLimited
+            case .unavailable:
+                geocodingStatus = .unavailable
+            case .skipped:
+                geocodingStatus = .idle
             }
         } catch is CancellationError {
-            return
+            guard self.geocodingGeneration == generation else { return }
+            geocodingStatus = .idle
         } catch {
+            guard self.geocodingGeneration == generation,
+                  self.selectedSighting?.id == sightingID else { return }
+            geocodingStatus = .failed(error.localizedDescription)
             setStatus("The address cache could not be updated. Coordinates remain available.", isError: false)
         }
     }
@@ -695,27 +1654,39 @@ final class AppModel {
             addresses[key] = value
             changed = true
         }
+        if let latest = latestObservation, let label = newEntries[latest.id] ?? latest.semanticLabel {
+            deviceLatestLabels[latest.deviceID] = label
+        }
         pruneAddressCache()
         if changed, !searchQuery.isEmpty {
             filteredGroups = Self.filterGroups(visibleGroups, query: searchQuery, addresses: addresses)
         }
     }
 
-    /// Keeps the in-memory address cache bounded while preserving labels for
-    /// observations currently loaded in memory.
+    /// Keeps the in-memory address cache bounded while never evicting the
+    /// currently selected sighting or currently visible latest sightings.
     private func pruneAddressCache() {
         guard addresses.count > maxAddressCache else { return }
-        var protected = Set(observations.map(\.id))
-        if let latestID = latestObservation?.id { protected.insert(latestID) }
-        if let selectedSightingID { protected.insert(selectedSightingID) }
+        var criticalProtected = Set(deviceLatestSightings.values.map(\.id))
+        if let latestID = latestObservation?.id { criticalProtected.insert(latestID) }
+        if let selectedSightingID { criticalProtected.insert(selectedSightingID) }
+        let protected = Set(observations.map(\.id)).union(criticalProtected)
         let staleKeys = addresses.keys.filter { !protected.contains($0) }
         for key in staleKeys {
             if addresses.count <= maxAddressCache { break }
             addresses[key] = nil
         }
         if addresses.count > maxAddressCache {
-            let overflow = addresses.count - maxAddressCache
-            for key in addresses.keys.prefix(overflow) {
+            for sighting in observations where addresses.count > maxAddressCache {
+                if !criticalProtected.contains(sighting.id) {
+                    addresses[sighting.id] = nil
+                }
+            }
+        }
+        if addresses.count > maxAddressCache {
+            let remaining = addresses.keys.filter { !criticalProtected.contains($0) }
+            for key in remaining {
+                if addresses.count <= maxAddressCache { break }
                 addresses[key] = nil
             }
         }
@@ -816,72 +1787,462 @@ final class AppModel {
         }
     }
 
+    private func provider(for device: TrackerDevice) -> (any TrackerProvider)? {
+        if isDemoMode { return provider }
+        if device.profileID == Self.appleProfileID { return appleProvider }
+        return provider
+    }
+
+    private func loadLiveDevices(in database: Database) async throws -> [TrackerDevice] {
+        var combined: [TrackerDevice] = []
+        if googleConnected || (provider != nil && !isDemoMode) {
+            combined.append(contentsOf: try await database.devices(profileID: Self.googleProfileID))
+        }
+        if appleConnected {
+            let appleRows = try await database.devices(profileID: Self.appleProfileID)
+            if let activeAppleDeviceIDs {
+                combined.append(contentsOf: appleRows.filter { activeAppleDeviceIDs.contains($0.id) })
+            } else {
+                combined.append(contentsOf: appleRows)
+            }
+        }
+        return combined
+    }
+
     private func mergeDiscoveredDevices(
         _ found: [ProviderDevice],
-        profileID: String,
+        profileID targetProfileID: String,
         prefix: String,
         database: Database,
-        preserveSelection: Bool
+        preserveSelection: Bool,
+        mergeIntoExisting: Bool = false
     ) async throws {
-        let prior = try await database.devices(profileID: profileID)
-        devices = found.enumerated().map { index, item in
+        let prior = try await database.devices(profileID: targetProfileID)
+        let updated = found.enumerated().map { index, item in
             let id = "\(prefix)\(item.canonicID)"
             let old = prior.first { $0.id == id }
             return TrackerDevice(
-                id: id, profileID: profileID, canonicID: item.canonicID, name: item.name, network: item.network,
+                id: id, profileID: targetProfileID, canonicID: item.canonicID, name: item.name, network: item.network,
                 trackingEnabled: old?.trackingEnabled ?? Self.initialTrackingEnabled(existingDevices: prior, discoveredIndex: index),
                 lastAttemptMS: old?.lastAttemptMS, lastSuccessMS: old?.lastSuccessMS, lastIngestionMS: old?.lastIngestionMS
             )
         }
-        for device in devices { try await database.upsertDevice(device) }
+        for device in updated { try await database.upsertDevice(device) }
+        if mergeIntoExisting {
+            devices = devices.filter { $0.profileID != targetProfileID } + updated
+        } else {
+            devices = updated
+        }
         if preserveSelection, let selectedDeviceID, devices.contains(where: { $0.id == selectedDeviceID }) {
             return
         }
         selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
     }
 
-    private func activateGoogle(discover: Bool) async throws {
-        let liveDB = try await DatabaseOpener.open(url: applicationSupport.appendingPathComponent("live.sqlite"))
+    private func activateGoogle(
+        discover: Bool,
+        allowLocalFallbackOnDiscoverError: Bool = false,
+        expectedGeneration: Int? = nil
+    ) async throws {
+        let googleProvider = GoogleTrackerProvider(credentials: credentialStore, transport: worker, clock: clock)
+        try await activateLiveWorkspace(
+            provider: googleProvider,
+            discover: discover,
+            allowLocalFallbackOnDiscoverError: allowLocalFallbackOnDiscoverError,
+            expectedGeneration: expectedGeneration
+        )
+        if (try? credentialStore.loadAppleSession()) != nil {
+            do {
+                try await activateAppleWorkspace(
+                    discover: discover,
+                    allowLocalFallbackOnDiscoverError: true,
+                    expectedGeneration: expectedGeneration
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                appleAuthError = error.localizedDescription
+            }
+        }
+    }
+
+    private func activateAppleWorkspace(
+        discover: Bool,
+        allowLocalFallbackOnDiscoverError: Bool = false,
+        expectedGeneration: Int? = nil
+    ) async throws {
+        let reusingLiveDB = !isDemoMode && onboardingComplete && database != nil
+        let liveDB: Database
+        if let existing = database, reusingLiveDB {
+            liveDB = existing
+        } else {
+            liveDB = try await DatabaseOpener.open(url: applicationSupport.appendingPathComponent("live.sqlite"))
+        }
+        try await liveDB.upsertProfile(id: Self.appleProfileID, provider: "apple-find-my", label: "Apple Find My")
+        let ap = ensureAppleProvider()
+        appleAccessoryNames = (try? ap.listAccessories()) ?? []
+        if let savedEmail = ap.savedAccountEmail(), !savedEmail.isEmpty {
+            appleAccountEmail = savedEmail
+        }
+        let prior = try await liveDB.devices(profileID: Self.appleProfileID)
+        var discovered: [ProviderDevice]?
+        var discoverFailure: Error?
+        if discover {
+            do {
+                discovered = try await ap.discover()
+            } catch {
+                guard allowLocalFallbackOnDiscoverError, !prior.isEmpty, !(error is CancellationError) else {
+                    throw error
+                }
+                discoverFailure = error
+            }
+        }
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == operationGeneration else {
+            throw CancellationError()
+        }
+
+        if let discovered {
+            activeAppleDeviceIDs = Set(discovered.map { "apple-\($0.canonicID)" })
+        } else {
+            activeAppleDeviceIDs = nil
+        }
+
+        if reusingLiveDB, database === liveDB {
+            appleConnected = true
+            appleAuthStep = .authenticated
+            if let discovered {
+                try await mergeDiscoveredDevices(
+                    discovered,
+                    profileID: Self.appleProfileID,
+                    prefix: "apple-",
+                    database: liveDB,
+                    preserveSelection: true,
+                    mergeIntoExisting: true
+                )
+            } else {
+                devices = devices.filter { $0.profileID != Self.appleProfileID } + prior
+                if selectedDeviceID == nil || !devices.contains(where: { $0.id == selectedDeviceID }) {
+                    selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
+                }
+            }
+            try? await refreshObservations()
+            await refreshDeviceSummaries(in: liveDB)
+            await loadSemanticPlaces()
+            if let discoverFailure {
+                appleAuthError = discoverFailure.localizedDescription
+            } else {
+                appleAuthError = nil
+            }
+            if schedulerTask == nil { startScheduler() }
+            return
+        }
+
+        let previousScheduler = schedulerTask
+        schedulerTask = nil
+        previousScheduler?.cancel()
+        let previousCooldown = cooldownTask
+        cooldownTask = nil
+        previousCooldown?.cancel()
+        deviceSelectionTask?.cancel()
+        deviceSelectionTask = nil
+        historyWindowTask?.cancel()
+        historyWindowTask = nil
+        historyWindowGeneration += 1
+        geocodingGeneration += 1
+        await previousScheduler?.value
+        await previousCooldown?.value
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == operationGeneration else {
+            throw CancellationError()
+        }
+
+        await coordinator.reset()
+        clearTransientAndSettingsState()
         database = liveDB
         geocodingService = GeocodingService(database: liveDB, clock: clock)
-        let googleProvider = GoogleTrackerProvider(credentials: credentialStore, transport: worker, clock: clock)
-        provider = googleProvider
-        profileID = "google-profile"
+        provider = nil
+        googleConnected = false
+        appleConnected = true
+        appleAuthStep = .authenticated
+        profileID = Self.appleProfileID
         isDemoMode = false
-        searchQuery = ""
         if persistPreferences {
             UserDefaults.standard.set(false, forKey: "TagTrail.demoMode")
         }
-        try await liveDB.upsertProfile(id: profileID, provider: "google-find-hub", label: "Google Find Hub")
-        if discover {
-            let found = try await googleProvider.discover()
-            try await mergeDiscoveredDevices(found, profileID: profileID, prefix: "google-", database: liveDB, preserveSelection: true)
+
+        if let discovered {
+            try await mergeDiscoveredDevices(discovered, profileID: Self.appleProfileID, prefix: "apple-", database: liveDB, preserveSelection: true)
+        } else {
+            devices = prior
+            if selectedDeviceID == nil || !devices.contains(where: { $0.id == selectedDeviceID }) {
+                selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
+            }
         }
         try await coordinator.restoreCooldown(from: liveDB)
         await refreshCooldown()
         try await loadSettings()
+        if let pending = pendingInitialGeocodingPreference {
+            pendingInitialGeocodingPreference = nil
+            if pending {
+                try? await liveDB.setSetting(key: "geocoding.enabled", value: "true")
+                isGeocodingEnabled = true
+            }
+        }
         try await refreshObservations()
+        await refreshDeviceSummaries(in: liveDB)
         await loadSemanticPlaces()
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == operationGeneration else {
+            throw CancellationError()
+        }
         rebuildGroups()
         onboardingComplete = true
         if persistPreferences {
             UserDefaults.standard.set(true, forKey: "TagTrail.onboardingComplete")
         }
-        connectionState = .ready
+        lastSuccessfulSyncMS = selectedDevice?.lastSuccessMS
+        if let discoverFailure {
+            show(error: discoverFailure)
+        } else {
+            appleAuthError = nil
+            connectionState = networkAvailable ? .ready : .offline
+        }
         mapFitToken += 1
         startScheduler()
     }
 
-    private func restoreLiveConnection() async {
+    func activateLiveWorkspace(
+        provider liveProvider: any TrackerProvider,
+        discover: Bool,
+        allowLocalFallbackOnDiscoverError: Bool = false,
+        expectedGeneration: Int? = nil
+    ) async throws {
+        let liveDB = try await DatabaseOpener.open(url: applicationSupport.appendingPathComponent("live.sqlite"))
+        let liveProfileID = Self.googleProfileID
+        try await liveDB.upsertProfile(id: liveProfileID, provider: "google-find-hub", label: "Google Find Hub")
+        let prior = try await liveDB.devices(profileID: liveProfileID)
+
+        var discovered: [ProviderDevice]?
+        var discoverFailure: Error?
+        if discover {
+            do {
+                discovered = try await liveProvider.discover()
+            } catch {
+                guard allowLocalFallbackOnDiscoverError, !prior.isEmpty, !(error is CancellationError) else {
+                    throw error
+                }
+                discoverFailure = error
+            }
+        }
+
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == operationGeneration else {
+            throw CancellationError()
+        }
+
+        let previousScheduler = schedulerTask
+        schedulerTask = nil
+        previousScheduler?.cancel()
+        let previousCooldown = cooldownTask
+        cooldownTask = nil
+        previousCooldown?.cancel()
+        deviceSelectionTask?.cancel()
+        deviceSelectionTask = nil
+        historyWindowTask?.cancel()
+        historyWindowTask = nil
+        historyWindowGeneration += 1
+        geocodingGeneration += 1
+        await previousScheduler?.value
+        await previousCooldown?.value
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == operationGeneration else {
+            throw CancellationError()
+        }
+
+        // Commit workspace switch only after discovery succeeds (or falls back
+        // to non-empty local history), so Demo Mode stays untouched on error.
+        await coordinator.reset()
+        clearTransientAndSettingsState()
+        database = liveDB
+        geocodingService = GeocodingService(database: liveDB, clock: clock)
+        provider = liveProvider
+        googleConnected = true
+        profileID = liveProfileID
+        isDemoMode = false
+        if persistPreferences {
+            UserDefaults.standard.set(false, forKey: "TagTrail.demoMode")
+        }
+
+        if let discovered {
+            try await mergeDiscoveredDevices(discovered, profileID: profileID, prefix: "google-", database: liveDB, preserveSelection: true)
+        } else {
+            devices = prior
+            if selectedDeviceID == nil || !devices.contains(where: { $0.id == selectedDeviceID }) {
+                selectedDeviceID = devices.first(where: \.trackingEnabled)?.id ?? devices.first?.id
+            }
+        }
+        try await coordinator.restoreCooldown(from: liveDB)
+        await refreshCooldown()
+        try await loadSettings()
+        if let pending = pendingInitialGeocodingPreference {
+            pendingInitialGeocodingPreference = nil
+            if pending {
+                try? await liveDB.setSetting(key: "geocoding.enabled", value: "true")
+                isGeocodingEnabled = true
+            }
+        }
+        try await refreshObservations()
+        await refreshDeviceSummaries(in: liveDB)
+        await loadSemanticPlaces()
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == operationGeneration else {
+            throw CancellationError()
+        }
+        rebuildGroups()
+        onboardingComplete = true
+        if persistPreferences {
+            UserDefaults.standard.set(true, forKey: "TagTrail.onboardingComplete")
+        }
+        lastSuccessfulSyncMS = selectedDevice?.lastSuccessMS
+        if let discoverFailure {
+            show(error: discoverFailure)
+        } else {
+            connectionState = networkAvailable ? .ready : .offline
+        }
+        mapFitToken += 1
+        startScheduler()
+    }
+
+    func startRestoreLiveConnection(
+        loadCredentials: (() throws -> Data)? = nil,
+        activate: ((Int) async throws -> Void)? = nil
+    ) {
+        restoreTask?.cancel()
+        let generation = operationGeneration
+        restoreTask = Task {
+            await restoreLiveConnection(
+                expectedGeneration: generation,
+                loadCredentials: loadCredentials,
+                activate: activate
+            )
+        }
+    }
+
+    func restoreLiveConnection(
+        expectedGeneration: Int? = nil,
+        loadCredentials: (() throws -> Data)? = nil,
+        activate: ((Int) async throws -> Void)? = nil
+    ) async {
+        let generation = expectedGeneration ?? operationGeneration
+        guard !Task.isCancelled, generation == operationGeneration else { return }
+        if loadCredentials != nil || activate != nil {
+            do {
+                if let loadCredentials {
+                    _ = try loadCredentials()
+                } else {
+                    _ = try credentialStore.load()
+                }
+                guard !Task.isCancelled, generation == operationGeneration else { return }
+                if let activate {
+                    try await activate(generation)
+                } else {
+                    try await activateGoogle(
+                        discover: true,
+                        allowLocalFallbackOnDiscoverError: true,
+                        expectedGeneration: generation
+                    )
+                }
+                guard !Task.isCancelled, generation == operationGeneration else { return }
+                if selectedDevice != nil && latestObservation == nil && networkAvailable && cooldownRemainingSeconds == 0 && connectionState == .ready {
+                    startPollNow()
+                }
+            } catch is CancellationError {
+                return
+            } catch CredentialStoreError.itemNotFound {
+                guard !Task.isCancelled, generation == operationGeneration else { return }
+                onboardingComplete = false
+                connectionState = .notConnected
+                if persistPreferences {
+                    UserDefaults.standard.set(false, forKey: "TagTrail.onboardingComplete")
+                }
+            } catch CredentialStoreError.storage {
+                guard !Task.isCancelled, generation == operationGeneration else { return }
+                show(error: ProviderFailure.credentialsLocked)
+            } catch CredentialStoreError.invalidBundle {
+                guard !Task.isCancelled, generation == operationGeneration else { return }
+                connectionState = .authenticationRequired
+                setStatus(CredentialStoreError.invalidBundle.localizedDescription, isError: true)
+            } catch {
+                guard !Task.isCancelled, generation == operationGeneration else { return }
+                show(error: error)
+            }
+            return
+        }
+
+        var hasGoogle = false
+        var googleLoadError: Error?
         do {
             _ = try credentialStore.load()
-            try await activateGoogle(discover: true)
+            hasGoogle = true
         } catch CredentialStoreError.itemNotFound {
-            onboardingComplete = false
-            connectionState = .notConnected
+            hasGoogle = false
         } catch {
-            connectionState = .authenticationRequired
-            setStatus("Saved credentials are unavailable. Reconnect to resume live polling.", isError: true)
+            googleLoadError = error
+        }
+
+        var hasApple = false
+        var appleLoadError: Error?
+        do {
+            _ = try credentialStore.loadAppleSession()
+            hasApple = true
+        } catch CredentialStoreError.itemNotFound {
+            hasApple = false
+        } catch {
+            appleLoadError = error
+        }
+
+        guard !Task.isCancelled, generation == operationGeneration else { return }
+        if !hasGoogle && !hasApple {
+            if let error = googleLoadError ?? appleLoadError {
+                if case CredentialStoreError.storage = error {
+                    show(error: ProviderFailure.credentialsLocked)
+                } else if case CredentialStoreError.invalidBundle = error {
+                    connectionState = .authenticationRequired
+                    setStatus(CredentialStoreError.invalidBundle.localizedDescription, isError: true)
+                } else {
+                    show(error: error)
+                }
+            } else {
+                onboardingComplete = false
+                connectionState = .notConnected
+                if persistPreferences {
+                    UserDefaults.standard.set(false, forKey: "TagTrail.onboardingComplete")
+                }
+            }
+            return
+        }
+
+        do {
+            if hasGoogle {
+                try await activateGoogle(
+                    discover: true,
+                    allowLocalFallbackOnDiscoverError: true,
+                    expectedGeneration: generation
+                )
+            } else if hasApple {
+                try await activateAppleWorkspace(
+                    discover: true,
+                    allowLocalFallbackOnDiscoverError: true,
+                    expectedGeneration: generation
+                )
+            }
+            if let appleLoadError {
+                appleAuthError = appleLoadError.localizedDescription
+            }
+            guard !Task.isCancelled, generation == operationGeneration else { return }
+            if selectedDevice != nil && latestObservation == nil && networkAvailable && cooldownRemainingSeconds == 0 && connectionState == .ready {
+                startPollNow()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, generation == operationGeneration else { return }
+            show(error: error)
         }
     }
 
@@ -895,6 +2256,16 @@ final class AppModel {
         }
         if let value = try await database.setting(key: "display.simplified") { simplified = value != "false" }
         if let value = try await database.setting(key: "geocoding.enabled") { isGeocodingEnabled = value == "true" }
+        if let value = try await database.setting(key: "map_style"), let parsed = MapStyleOption(rawValue: value) {
+            mapStyle = parsed
+        }
+        if let value = try await database.setting(key: "notifications.movement_enabled") {
+            movementAlertsEnabled = value == "true"
+        }
+        if let value = try await database.setting(key: "notifications.movement_sensitivity"),
+           let parsed = MovementAlertSensitivity(rawValue: value) {
+            movementSensitivity = parsed
+        }
     }
 
     private func refreshObservations(
@@ -921,11 +2292,8 @@ final class AppModel {
               historyWindow == queriedWindow,
               expectedHistoryGeneration == nil || historyWindowGeneration == expectedHistoryGeneration else { return }
 
-        observations = inWindow
-        latestObservation = latest
-        rebuildGroups()
-
         let toPreload = inWindow + (latest.map { [$0] } ?? [])
+        let preloadedAddresses: [String: String]
         if isDemoMode {
             var demoMap: [String: String] = [:]
             for item in toPreload {
@@ -933,15 +2301,22 @@ final class AppModel {
                     demoMap[item.id] = label
                 }
             }
-            mergeCachedAddresses(demoMap)
+            preloadedAddresses = demoMap
         } else {
             let cached = await Self.loadCachedAddresses(for: toPreload, database: database, localeIdentifier: Locale.current.identifier)
             guard !Task.isCancelled,
                   selectedDeviceID == targetID,
                   historyWindow == queriedWindow,
                   expectedHistoryGeneration == nil || historyWindowGeneration == expectedHistoryGeneration else { return }
-            mergeCachedAddresses(cached)
+            preloadedAddresses = cached
         }
+
+        observations = inWindow
+        latestObservation = latest
+        for (id, value) in preloadedAddresses {
+            addresses[id] = value
+        }
+        rebuildGroups()
 
         if let id = selectedSightingID, !inWindow.contains(where: { $0.id == id }) {
             selectedSightingID = nil
@@ -954,38 +2329,65 @@ final class AppModel {
 
     private func startScheduler() {
         schedulerTask?.cancel()
-        guard provider != nil else { return }
+        guard provider != nil || appleProvider != nil else { return }
         schedulerTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, !Task.isCancelled else { return }
-                await self.refreshCooldown()
-                await self.pollDueDevices()
-                await self.cleanupRetention()
                 do {
                     try await Task.sleep(for: .seconds(30))
                 } catch is CancellationError {
                     return
                 } catch {
-                    self.setStatus("The polling scheduler could not wait for its next cycle.", isError: true)
+                    self?.setStatus("The polling scheduler could not wait for its next cycle.", isError: true)
                     return
                 }
+                guard let self, !Task.isCancelled else { return }
+                await self.refreshCooldown()
+                await self.pollDueDevices()
+                await self.cleanupRetention()
             }
         }
     }
 
     private func pollDueDevices() async {
-        guard let database, let provider, pollingIntervalMinutes > 0, networkAvailable, !isBusy, !sleeping else { return }
+        guard let database, (provider != nil || appleProvider != nil), pollingIntervalMinutes > 0, networkAvailable, !isBusy, !sleeping else { return }
         guard await coordinator.remainingCooldownMS() == 0,
               !(await coordinator.isAuthenticationPaused()) else { return }
         do {
-            devices = try await database.devices(profileID: profileID)
+            devices = isDemoMode
+                ? try await database.devices(profileID: profileID)
+                : try await loadLiveDevices(in: database)
             let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
             for device in SchedulingPolicy.eligibleDevices(devices, nowMS: nowMS, intervalMinutes: pollingIntervalMinutes) {
                 if Task.isCancelled { return }
                 if await coordinator.isDevicePaused(device.id) { continue }
+                guard let deviceProvider = provider(for: device) else { continue }
+                let generation = operationGeneration
+                let initialStage = device.profileID == Self.appleProfileID ? "apple-polling" : "fcm-connecting"
                 connectionState = .polling
+                pollingDeviceID = device.id
+                lastPollStageCode = initialStage
+                pollStageMessage = Self.stageDescription(for: initialStage)
                 do {
-                    let outcome = try await coordinator.poll(device: device, provider: provider, database: database, manual: false)
+                    let outcome = try await coordinator.poll(device: device, provider: deviceProvider, database: database, manual: false) { [weak self] stage in
+                        let label = Self.stageDescription(for: stage)
+                        Task { @MainActor in
+                            guard let self, self.operationGeneration == generation, self.connectionState == .polling else { return }
+                            self.lastPollStageCode = stage
+                            self.pollStageMessage = label
+                        }
+                    }
+                    guard !Task.isCancelled, self.operationGeneration == generation, self.database === database else {
+                        pollingDeviceID = nil
+                        pollStageMessage = nil
+                        lastPollStageCode = nil
+                        if connectionState == .polling {
+                            connectionState = (isDemoMode || onboardingComplete) ? (networkAvailable ? .ready : .offline) : .notConnected
+                        }
+                        return
+                    }
+                    pollingDeviceID = nil
+                    pollStageMessage = nil
+                    lastPollStageCode = nil
                     connectionState = outcome.insertedCount == 0 ? .noNewData : .ready
                     if outcome.rejectedCount > 0 {
                         setStatus("\(outcome.rejectedCount) invalid report(s) were rejected; valid reports were retained.", isError: false)
@@ -996,18 +2398,41 @@ final class AppModel {
                         lastSuccessfulSyncMS = Int64(clock.now.timeIntervalSince1970 * 1000)
                     }
                     try await refresh()
+                    if outcome.insertedCount > 0 && movementAlertsEnabled {
+                        await evaluateMovementAlert(for: device, in: database)
+                    }
                     await refreshCooldown()
                 } catch is CancellationError {
+                    pollingDeviceID = nil
+                    pollStageMessage = nil
+                    lastPollStageCode = nil
+                    if self.operationGeneration == generation, connectionState == .polling {
+                        connectionState = (isDemoMode || onboardingComplete) ? (networkAvailable ? .ready : .offline) : .notConnected
+                    }
                     return
                 } catch {
+                    pollingDeviceID = nil
+                    pollStageMessage = nil
+                    guard self.operationGeneration == generation, self.database === database else {
+                        lastPollStageCode = nil
+                        return
+                    }
                     show(error: error)
+                    lastPollStageCode = nil
                     await refreshCooldown()
                 }
                 break
             }
         } catch is CancellationError {
+            pollingDeviceID = nil
+            pollStageMessage = nil
+            lastPollStageCode = nil
+            if connectionState == .polling {
+                connectionState = (isDemoMode || onboardingComplete) ? (networkAvailable ? .ready : .offline) : .notConnected
+            }
             return
         } catch {
+            pollingDeviceID = nil
             connectionState = .error("Local history unavailable")
         }
     }
@@ -1106,19 +2531,33 @@ final class AppModel {
     private func show(error: Error) {
         if let failure = error as? ProviderFailure {
             switch failure {
-            case .authenticationRequired, .credentialsLocked:
+            case .authenticationRequired, .browserSignInRejected, .credentialsLocked:
                 connectionState = .authenticationRequired
-            case .unsupportedDevice: connectionState = .unsupportedDevice
-            case .rateLimited(let until): connectionState = .rateLimited(until: until ?? Date().addingTimeInterval(60))
-            case .networkUnavailable: connectionState = .offline
-            default: connectionState = .error(failure.localizedDescription)
+            case .unsupportedDevice:
+                connectionState = .unsupportedDevice
+            case .rateLimited(let until):
+                connectionState = .rateLimited(until: until ?? Date().addingTimeInterval(60))
+            case .networkUnavailable:
+                connectionState = .offline
+            case .timeout:
+                connectionState = .offline
+                setStatus(ProviderFailure.timeoutHint(for: lastPollStageCode), isError: true)
+                return
+            case .timeoutAt(let stage):
+                connectionState = .offline
+                setStatus(ProviderFailure.timeoutHint(for: stage), isError: true)
+                return
+            default:
+                connectionState = .error(failure.localizedDescription)
             }
             setStatus(failure.localizedDescription, isError: true)
         } else if let failure = error as? WorkerTransportError {
             connectionState = failure == .timeout ? .offline : .error("Worker protocol error")
-            setStatus(failure == .timeout
-                ? "The tracker request timed out. No location was assumed."
-                : "The bundled provider worker could not complete the request.", isError: true)
+            if failure == .timeout {
+                setStatus(ProviderFailure.timeoutHint(for: lastPollStageCode), isError: true)
+            } else {
+                setStatus("The bundled provider worker could not complete the request.", isError: true)
+            }
         } else {
             connectionState = .error("Operation failed")
             setStatus(error.localizedDescription, isError: true)
@@ -1128,12 +2567,14 @@ final class AppModel {
     private func setStatus(_ message: String?, isError: Bool = false, autoDismiss: Bool = false) {
         statusDismissTask?.cancel()
         statusDismissTask = nil
+        statusID = message == nil ? nil : UUID()
         statusMessage = message
         statusIsError = isError && message != nil
         if autoDismiss, message != nil {
             statusDismissTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { return }
+                self?.statusID = nil
                 self?.statusMessage = nil
                 self?.statusIsError = false
                 self?.statusDismissTask = nil
@@ -1143,7 +2584,7 @@ final class AppModel {
 
     private func observePowerState() {
         let center = NSWorkspace.shared.notificationCenter
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        lifecycle.addWorkspaceObserver(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.schedulerTask?.cancel()
                 self?.schedulerTask = nil
@@ -1154,7 +2595,7 @@ final class AppModel {
                 await self?.coordinator.setSuspended(true)
             }
         })
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        lifecycle.addWorkspaceObserver(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.sleeping = false
                 await self?.coordinator.setSuspended(false)
@@ -1191,10 +2632,68 @@ final class AppModel {
             }
         }
         source.resume()
-        memoryPressureSource = source
+        lifecycle.setMemoryPressureSource(source)
+    }
+
+    func refreshDeviceSummaries(in database: Database) async {
+        var latestByDevice: [String: Sighting] = [:]
+        var labelsByDevice: [String: String] = [:]
+        var needsGeocode: [Sighting] = []
+        for device in devices {
+            if let latest = try? await database.latestObservations(deviceID: device.id, limit: 1).last {
+                latestByDevice[device.id] = latest
+                if let label = latest.semanticLabel, !label.isEmpty {
+                    labelsByDevice[device.id] = label
+                } else if let cachedMem = addresses[latest.id] {
+                    labelsByDevice[device.id] = cachedMem
+                } else if !isDemoMode {
+                    needsGeocode.append(latest)
+                }
+            }
+        }
+        if !needsGeocode.isEmpty {
+            let resolved = await Self.loadCachedAddresses(
+                for: needsGeocode,
+                database: database,
+                localeIdentifier: Locale.current.identifier
+            )
+            for sighting in needsGeocode {
+                if let label = resolved[sighting.id] {
+                    labelsByDevice[sighting.deviceID] = label
+                }
+            }
+        }
+        guard self.database === database else { return }
+        deviceLatestSightings = latestByDevice
+        deviceLatestLabels = labelsByDevice
     }
 
     // MARK: - Testable Pure & Async Helpers
+
+    nonisolated static func stageDescription(for code: String) -> String {
+        switch code {
+        case "browser-authentication": "Finish signing in with Google in your browser…"
+        case "browser-signin-rejected": "Google rejected this browser session…"
+        case "exchanging-credentials": "Exchanging Google session tokens…"
+        case "registering-push": "Registering push receiver…"
+        case "exchanging-token": "Exchanging Google OAuth token…"
+        case "unlocking-keys": "Unlock your Find Hub keys in the browser…"
+        case "fcm-connecting": "Connecting to Find Hub push service…"
+        case "trail-requested": "Requesting recent Find Hub sightings…"
+        case "current-requested": "Pinging Find Hub network for live location…"
+        case "reregistering-fcm": "Refreshing push registration…"
+        case "push-received": "Receiving encrypted location report…"
+        case "decrypting": "Decrypting tracker location…"
+        case "sound-requested": "Sending play sound command…"
+        case "stop-sound-requested": "Sending stop sound command…"
+        case "apple-authenticating": "Signing in with Apple Find My…"
+        case "apple-2fa": "Waiting for Apple two-factor verification…"
+        case "apple-polling": "Requesting location from Apple Find My…"
+        case "apple-sound-requested": "Sending Play Sound alert via Apple Find My…"
+        case "apple-discovering": "Loading Apple devices and AirTags…"
+        default: "Contacting Google Find Hub…"
+        }
+    }
 
     nonisolated static func requiresRetentionConfirmation(newDays: Int, currentDays: Int) -> Bool {
         newDays == 0 || currentDays == 0 || newDays < currentDays
@@ -1277,5 +2776,64 @@ final class AppModel {
         guard values.count == 2, values[0].isFinite, values[1].isFinite,
               (-90...90).contains(values[0]), (-180...180).contains(values[1]) else { return nil }
         return (values[0], values[1])
+    }
+}
+
+private final class LifecycleResources: @unchecked Sendable {
+    private let lock = NSLock()
+    private var connectivityMonitor: ConnectivityMonitor?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var tasks: [String: Task<Void, Never>] = [:]
+
+    func setConnectivityMonitor(_ monitor: ConnectivityMonitor) {
+        lock.lock()
+        connectivityMonitor = monitor
+        lock.unlock()
+    }
+
+    func setMemoryPressureSource(_ source: DispatchSourceMemoryPressure) {
+        lock.lock()
+        let previous = memoryPressureSource
+        memoryPressureSource = source
+        lock.unlock()
+        previous?.cancel()
+    }
+
+    func addWorkspaceObserver(_ observer: NSObjectProtocol) {
+        lock.lock()
+        workspaceObservers.append(observer)
+        lock.unlock()
+    }
+
+    func setTask(_ key: String, _ task: Task<Void, Never>?) {
+        lock.lock()
+        if let task {
+            tasks[key] = task
+        } else {
+            tasks.removeValue(forKey: key)
+        }
+        lock.unlock()
+    }
+
+    func cleanup() {
+        lock.lock()
+        let tasksToCancel = Array(tasks.values)
+        tasks.removeAll()
+        let source = memoryPressureSource
+        memoryPressureSource = nil
+        let observers = workspaceObservers
+        workspaceObservers.removeAll()
+        let monitor = connectivityMonitor
+        connectivityMonitor = nil
+        lock.unlock()
+
+        tasksToCancel.forEach { $0.cancel() }
+        monitor?.stop()
+        source?.cancel()
+        if !observers.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            observers.forEach(center.removeObserver)
+        }
     }
 }

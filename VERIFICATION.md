@@ -4,31 +4,28 @@ This report records only verified execution output and explicitly separates unve
 
 ## 1. Environment & Toolchain
 
-- **Local verification host:** macOS on Apple Silicon (`arm64`), Apple Command Line Tools (`/Library/Developer/CommandLineTools`, full Xcode not installed), `Swift 6.4.2`, `xcodegen 2.49.0`, `uv 0.13.13`, `MacOSX26.5.sdk`.
+- **Local verification host:** Apple Silicon (`arm64`) macOS with Apple Command Line Tools (`/Library/Developer/CommandLineTools`, full Xcode not installed), `MacOSX26.5.sdk` pinned via `scripts/sdk-env.sh`.
 - **Bundle version:** `0.2.0` (`CFBundleVersion` `2`), minimum deployment target macOS `14.0`.
 
 ## 2. Automated Test & Build Results
 
 ### Project generation & build
-- `make bootstrap`: exited `0`.
-- `make project && make build`: generated `TagTrail.xcodeproj` and built both `.build/TagTrail.app` (release) and `.build/TagTrail-Dev.app` (debug) cleanly (`exit 0`).
+- `make project && make build`: generated `TagTrail.xcodeproj` cleanly and built `.build/TagTrail.app` (release) and `.build/TagTrail-Dev.app` (debug) cleanly (`exit 0`, zero compiler warnings in TagTrail source files).
 
 ### `make test` (`scripts/test-all.sh`)
 `XCTest` is unavailable under standalone Command Line Tools (`note: XCTest is unavailable in this toolchain; running CoreChecks instead. XCTest has not passed.`), so the portable runners executed:
 - **`CoreChecks`:** `PASS core database/validity/identity/display/CSV/settings/geocode/mapping/retention`
-  - Benchmark: `PERFORMANCE 10000 ingestion=0.351834333 seconds indexed100=0.000368208 seconds`
-- **`scripts/test-app-services.sh` (`AppServiceChecks`):** `PASS TagTrail AppServiceChecks: 24 service tests`, including:
-  - Demo clock anchoring and SQLite isolation from live profiles
-  - Persistent 60s account poll cooldown across coordinator restarts
-  - Credential-lock pause and per-device unsupported scoping
-  - Offline geocode label resolution, grid/locale cache lookup, negative cache backoff, and preloaded cache hydration
-  - Credential validation, Keychain/stdin pipe secret boundaries, worker NDJSON contract, EOF/timeout/cancellation bounds
-  - Multiple semantic place mappings per tracker, search filtering, initial live-device auto-tracking selection, ChromeDriver major-version compatibility parsing, `.app` bundle/directory validation, Demo-to-Google sign-in cancel/error workspace preservation, rapid history window switching, retention confirmation predicate, and empty-window `latestObservation` preservation
+  - Benchmark: `PERFORMANCE 10000 ingestion=0.906089209 seconds indexed100=0.000824542 seconds`
+- **`scripts/test-app-services.sh` (`AppServiceChecks`):** `PASS TagTrail AppServiceChecks: 28 service tests`, including all prior 26 tests plus:
+  - `web_auth` and `unlock_url` NDJSON contract validation + live `progress` stage callback streaming via `WorkerProcessClient.request(..., onProgress:)`
+  - `AppModel` per-device latest sighting & label summaries (`deviceLatestSightings`, `deviceLatestLabels`), poll stage label formatting (`stageDescription`), and initial reverse-geocoding opt-in persistence (`setInitialGeocodingPreference`)
 - **Native binary smoke harness (`scripts/smoke_app.py`):**
   - `PASS TagTrail self-test`
   - `PASS TagTrail smoke-demo`
 - **Python worker suite (`scripts/test-worker.sh`):**
-  - `Ran 31 tests in 3.825s` — `OK` (`test_browser.py`, `test_packaging.py`, `test_worker.py`).
+  - `Ran 41 tests in 11.005s` — `OK` (`test_browser.py`, `test_packaging.py`, `test_worker.py`).
+  - Covers current-location fallback (`FMDN_HIGH_TRAFFIC` with `lastHighTrafficEnablingTime` populated), empty/mixed-case `requestUuid` fallback matching on canonical `device_id`, stale FCM re-registration (`FcmRegister.register()`), early `await_response()` exit when `FcmPushClient` stops, `unlock_url` + `web_auth` in-memory OAuth exchange, and live `progress` stage emissions.
+  - Covers vendored FCM fixes: unpadded RFC 8291 webpush `crypto-key`/`encryption` header extraction + base64url padding in `fcmpushclient.py`, unpadded base64/urlsafe fallback on `FCM_PAYLOAD` in `fcm_receiver.py`, binary non-JSON payload handling without `UnboundLocalError`, existing-key-only `_reset_error_count`, and `_listen()` calling `_terminate()`.
 
 ### Standalone Packaging & Release Assets (`make package && make smoke-packaged && make release-assets`)
 - **Mach-O deployment target check (`scripts/check-macos-minimum.py`):** `Verified 59 Mach-O files require no newer than macOS 14.0.`
@@ -38,21 +35,28 @@ This report records only verified execution output and explicitly separates unve
   - `PASS empty credential bundle rejected as authentication-required`
   - `PASS TagTrail self-test`
   - `PASS TagTrail smoke-demo`
+  - `PASS app launch ps` (isolated `HOME`, `-TagTrail.demoMode YES`)
   - `PASS relocated app path with spaces`
 - **Generated distribution artifacts (`dist/`):**
-  - `TagTrail-0.2.0-macos-arm64.dmg` (SHA-256 `ca93ea53a310258ddf70d1f1de8d0953469926d2f0407e9c4ef2f4afd6cd17e2`)
-  - `TagTrail-0.2.0-macos-arm64.zip` (SHA-256 `d39fcd2767d979d7c7c98c94db16c890117e614997bcce3db4921deeb383e956`)
+  - `TagTrail-0.2.0-macos-arm64.dmg` (SHA-256 `8cce5d7e8f931a92bfbf205701b5fa4312417487cc3d2dbb86699ee17b64590b`)
+  - `TagTrail-0.2.0-macos-arm64.zip` (SHA-256 `bff5878cd9f2e0727f6b33a6d01fd88df58b687c2bf3ec93188608ee64cacd3d`)
   - `SHA256SUMS.txt`
 
-### Desktop GUI Window & Website Checks
-- **Live GUI window check:** Launched `.build/TagTrail-Dev.app` (both normal onboarding launch and `-TagTrail.demoMode YES`) and packaged `dist/TagTrail-arm64/TagTrail.app` in isolated temporary `HOME` directories. Queried WindowServer via `CGWindowListCopyWindowInfo`: confirmed `layer=0 onscreen=1` main window (`1180x760`) and zero `layer=25` status-bar windows. (`screencapture -l` did not capture window pixels in this CLI session without interactive Screen Recording permission.)
-- **Website (`website/`):**
-  - `node --check website/app.js` exited `0`.
-  - Verified `390x844` mobile layout (`innerWidth: 390, scrollWidth: 390`, zero horizontal viewport overflow), interactive demo state transitions, and desktop layout (`1440x960`).
+### Desktop GUI Window Layout Audit
+- **Off-screen `NSWindow` AppKit view-hierarchy audit:** Audited 7 screens/sizes (`OnboardingView`, `GoogleWebSignInView`, `BrowserSetupView`, `MainWorkspaceView`, `SettingsView`) at default and minimum window dimensions, verifying fitting sizes fit comfortably and zero rendered AppKit subviews overflow window bounds (`convert(_:to: root)` with 6 pt focus-ring/bezel tolerance, ignoring internal `MK`/`WK`/`Backdrop`/`KeyViewProxy` layers):
+  - `onboarding-1000x700`: `bounds=(1000.0, 700.0)`, `fitting=(851.0, 402.0)`
+  - `onboarding-min-880x580`: `bounds=(880.0, 580.0)`, `fitting=(851.0, 402.0)`
+  - `google-web-signin-560x690`: `bounds=(560.0, 690.0)`, `fitting=(560.0, 690.0)`
+  - `browser-setup-560x570`: `bounds=(560.0, 570.0)`, `fitting=(560.0, 570.0)`
+  - `workspace-1180x760`: `bounds=(1180.0, 740.0)`, `fitting=(428.0, 241.5)`
+  - `workspace-min-880x580`: `bounds=(880.0, 612.0)`, `fitting=(862.0, 340.0)`
+  - `settings-600x560`: `bounds=(600.0, 560.0)`, `fitting=(600.0, 560.0)`
+  - Output: `PASS layout-audit: all 7 screens/sizes passed`.
 
 ## 3. Known Unverified Areas
 
+- **Visual inspection via screenshots:** Screen capture (`screencapture`) and GUI Accessibility scripting remain unverified from CLI on this host; layout hierarchy and fitting sizes are verified programmatically, while live visual appearance is tested interactively on desktop.
 - **Full Xcode `XCTest` execution:** Not run locally because only Command Line Tools are installed (configured in `.github/workflows/ci.yml` on `macos-15`).
 - **macOS 14 runtime & Intel (`x86_64`) execution:** Deployment targets are verified statically (`59` Mach-O binaries `<= 14.0`), while live macOS 14 hardware and Intel execution remain unverified locally.
 - **Developer ID signing & notarization:** Release artifacts are ad-hoc signed (`CODE_SIGN_IDENTITY = "-"`).
-- **Live Google Find Hub network calls:** Live account OAuth/AAS exchange, FCM push delivery, tracker discovery, and end-to-end location decryption against Google servers have not been run against a live Google account (`live_account_verified: False`).
+- **Live Google Find Hub end-to-end execution:** Live Google `WKWebView` sign-in (`EmbeddedSetup` + `/encryption/unlock/android` `window.mm`), real FCM push delivery, and Google backend sighting decryption have not been executed against a live Google account in CI (`live_account_verified: False`); all fixes are verified locally with synthetic/mocked FCM & protocol fixtures and ready for live desktop verification.

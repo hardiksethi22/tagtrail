@@ -19,6 +19,7 @@ swiftc -emit-library -emit-module -static \
     Sources/TagTrailCore/Database.swift \
     Sources/TagTrailCore/Display.swift \
     Sources/TagTrailCore/Models.swift \
+    Sources/TagTrailCore/MovementDetector.swift \
     "${CSQLITE_FLAGS[@]}" \
     -module-name TagTrailCore \
     -emit-module-path "$OBJ_DIR/TagTrailCore.swiftmodule" \
@@ -31,13 +32,15 @@ swiftc -emit-library -emit-module -static \
 TAGTRAIL_SOURCES=(
   App/AppModel.swift
   App/AppSmokeRunner.swift
+  App/Services/AppleFindMyProvider.swift
   App/Services/Clock.swift
   App/Services/ConnectivityMonitor.swift
   App/Services/DatabaseOpener.swift
   App/Services/DemoProvider.swift
   App/Services/GeocodingService.swift
   App/Services/GoogleTrackerProvider.swift
-  App/Services/KeychainCredentialStore.swift
+  App/Services/LocalCredentialStore.swift
+  App/Services/NotificationService.swift
   App/Services/ObservationHistory.swift
   App/Services/PollCoordinator.swift
   App/Services/ProtocolFixtureChecks.swift

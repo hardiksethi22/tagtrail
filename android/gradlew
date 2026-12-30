@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+WRAPPER_JAR="$SCRIPT_DIR/gradle/wrapper/gradle-wrapper.jar"
+
+if [ -z "${JAVA_HOME:-}" ] && [ -d "/Users/sethi/Library/Java/JavaVirtualMachines/jbr-17.0.14/Contents/Home" ]; then
+    JAVA_HOME="/Users/sethi/Library/Java/JavaVirtualMachines/jbr-17.0.14/Contents/Home"
+    export JAVA_HOME
+fi
+
+if [ -f "$WRAPPER_JAR" ]; then
+    exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx64m -Xms64m -classpath "$WRAPPER_JAR" org.gradle.wrapper.GradleWrapperMain "$@"
+fi
+
+GRADLE_BIN="$(ls -1d "${GRADLE_USER_HOME:-$HOME/.gradle}"/wrapper/dists/gradle-8.13-bin/*/gradle-8.13/bin/gradle 2>/dev/null | head -n 1 || true)"
+if [ -n "$GRADLE_BIN" ] && [ -x "$GRADLE_BIN" ]; then
+    exec "$GRADLE_BIN" "$@"
+fi
+
+if command -v gradle >/dev/null 2>&1; then
+    exec gradle "$@"
+fi
+
+echo "ERROR: Could not locate Gradle 8.13 wrapper jar or cached distribution." >&2
+exit 1

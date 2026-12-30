@@ -9,9 +9,20 @@ private enum Value {
     static func optional(_ v: String?) -> Value { v.map(Value.text) ?? .null }
 }
 
+public struct ObservationCursor: Sendable, Equatable {
+    public let effectiveTimeMS: Int64
+    public let id: String
+    public init(effectiveTimeMS: Int64, id: String) {
+        self.effectiveTimeMS = effectiveTimeMS
+        self.id = id
+    }
+}
+
 public actor Database {
+    private let fileURL: URL
     private var handle: OpaquePointer?
     public init(url: URL) throws {
+        self.fileURL = url
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         var db: OpaquePointer?
@@ -21,13 +32,34 @@ public actor Database {
         }
         handle = db
         do {
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try Self.restrictPermissions(for: url)
             sqlite3_busy_timeout(db, 3000)
             try Self.execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")
+            try Self.restrictPermissions(for: url)
             try Self.migrate(db)
-        } catch { sqlite3_close_v2(db); handle = nil; throw error }
+            try Self.restrictPermissions(for: url)
+        } catch {
+            sqlite3_close_v2(db)
+            try? Self.restrictPermissions(for: url)
+            handle = nil
+            throw error
+        }
     }
-    deinit { sqlite3_close_v2(handle) }
+    deinit {
+        if let handle {
+            sqlite3_wal_checkpoint_v2(handle, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+            try? Self.restrictPermissions(for: fileURL)
+            sqlite3_close_v2(handle)
+            try? Self.restrictPermissions(for: fileURL)
+        }
+    }
+
+    private static func restrictPermissions(for url: URL) throws {
+        let fm = FileManager.default
+        for path in [url.path, url.path + "-wal", url.path + "-shm"] where fm.fileExists(atPath: path) {
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        }
+    }
 
     private static func execute(_ db: OpaquePointer?, _ sql: String) throws {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw DataError.database("sql-failed") }
@@ -124,6 +156,7 @@ public actor Database {
         try run("""
         INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,network=excluded.network
+        ON CONFLICT(profile_id,canonic_id) DO UPDATE SET name=excluded.name,network=excluded.network
         """,[.text(d.id),.text(d.profileID),.text(d.canonicID),.text(d.name),.text(d.network),
               .integer(d.trackingEnabled ? 1:0),.optional(d.lastAttemptMS),.optional(d.lastSuccessMS),.optional(d.lastIngestionMS)])
     }
@@ -178,6 +211,31 @@ public actor Database {
         }
         return rows
     }
+    public func observations(deviceID: String, sinceMS: Int64? = nil, after cursor: ObservationCursor?, limit: Int = 10000) throws -> [Sighting] {
+        guard limit > 0, limit <= 100_000 else { throw DataError.database("invalid-pagination") }
+        var rows: [Sighting] = []
+        let decoder = JSONDecoder()
+        if let cursor {
+            try run("""
+            SELECT payload FROM location_pings
+            WHERE device_id=?
+              AND COALESCE(provider_timestamp_ms,ingested_at_ms)>=?
+              AND (COALESCE(provider_timestamp_ms,ingested_at_ms)>?
+                   OR (COALESCE(provider_timestamp_ms,ingested_at_ms)=? AND id>?))
+            ORDER BY COALESCE(provider_timestamp_ms,ingested_at_ms),id LIMIT ?
+            """,[.text(deviceID),.integer(sinceMS ?? 0),.integer(cursor.effectiveTimeMS),.integer(cursor.effectiveTimeMS),.text(cursor.id),.integer(Int64(limit))]) { s in
+                rows.append(try decoder.decode(Sighting.self,from:Data(self.string(s,0).utf8)))
+            }
+        } else {
+            try run("""
+            SELECT payload FROM location_pings WHERE device_id=? AND COALESCE(provider_timestamp_ms,ingested_at_ms)>=?
+            ORDER BY COALESCE(provider_timestamp_ms,ingested_at_ms),id LIMIT ?
+            """,[.text(deviceID),.integer(sinceMS ?? 0),.integer(Int64(limit))]) { s in
+                rows.append(try decoder.decode(Sighting.self,from:Data(self.string(s,0).utf8)))
+            }
+        }
+        return rows
+    }
     public func recordPoll(deviceID: String, attemptMS: Int64, completedMS: Int64, classification: String, insertedCount: Int, errorCode: String?) throws {
         let allowed = ["authentication-required","credentials-locked","unsupported-device","rate-limited","network-unavailable","timeout","protocol-error","decryption-error","internal-error"]
         guard errorCode == nil || allowed.contains(errorCode!) else { throw DataError.database("invalid-error-code") }
@@ -194,22 +252,61 @@ public actor Database {
             try Self.execute(handle,"COMMIT")
         } catch { try? Self.execute(handle,"ROLLBACK"); throw error }
     }
-    public func deleteHistory(deviceID: String?) throws {
+    public func deleteHistory(deviceID: String) throws {
+        guard !deviceID.isEmpty else { throw DataError.database("invalid-device-id") }
         try Self.execute(handle,"BEGIN IMMEDIATE")
         do {
-            if let deviceID {
-                try run("DELETE FROM location_pings WHERE device_id=?", [.text(deviceID)])
-                try run("DELETE FROM poll_runs WHERE device_id=?", [.text(deviceID)])
-                try run("UPDATE devices SET last_ingestion_ms=NULL WHERE id=?", [.text(deviceID)])
-            } else {
-                try run("DELETE FROM location_pings"); try run("DELETE FROM poll_runs")
-                try run("UPDATE devices SET last_ingestion_ms=NULL")
+            try run("DELETE FROM location_pings WHERE device_id=?", [.text(deviceID)])
+            let deletedPings = sqlite3_changes(handle)
+            try run("DELETE FROM poll_runs WHERE device_id=?", [.text(deviceID)])
+            try run("UPDATE devices SET last_attempt_ms=NULL,last_success_ms=NULL,last_ingestion_ms=NULL WHERE id=?", [.text(deviceID)])
+            if deletedPings > 0 {
+                try pruneOrphanedGeocodes()
             }
             try Self.execute(handle,"COMMIT")
         } catch { try? Self.execute(handle,"ROLLBACK"); throw error }
     }
+    public func deleteAllHistory() throws {
+        try Self.execute(handle,"BEGIN IMMEDIATE")
+        do {
+            try run("DELETE FROM location_pings")
+            try run("DELETE FROM poll_runs")
+            try run("DELETE FROM geocode_cache")
+            try run("UPDATE devices SET last_attempt_ms=NULL,last_success_ms=NULL,last_ingestion_ms=NULL")
+            try Self.execute(handle,"COMMIT")
+        } catch { try? Self.execute(handle,"ROLLBACK"); throw error }
+    }
     public func retain(sinceMS: Int64) throws {
-        try run("DELETE FROM location_pings WHERE COALESCE(provider_timestamp_ms,ingested_at_ms)<?", [.integer(sinceMS)])
+        try Self.execute(handle,"BEGIN IMMEDIATE")
+        do {
+            try run("DELETE FROM location_pings WHERE COALESCE(provider_timestamp_ms,ingested_at_ms)<?", [.integer(sinceMS)])
+            let deletedPings = sqlite3_changes(handle)
+            try run("DELETE FROM poll_runs WHERE completed_ms<?", [.integer(sinceMS)])
+            try run("""
+            UPDATE devices SET
+              last_ingestion_ms=(SELECT MAX(ingested_at_ms) FROM location_pings WHERE location_pings.device_id=devices.id),
+              last_attempt_ms=COALESCE((SELECT MAX(attempt_ms) FROM poll_runs WHERE poll_runs.device_id=devices.id),
+                                       CASE WHEN last_attempt_ms>=? THEN last_attempt_ms ELSE NULL END),
+              last_success_ms=COALESCE((SELECT MAX(completed_ms) FROM poll_runs WHERE poll_runs.device_id=devices.id AND error_code IS NULL),
+                                       CASE WHEN last_success_ms>=? THEN last_success_ms ELSE NULL END)
+            """, [.integer(sinceMS), .integer(sinceMS)])
+            if deletedPings > 0 {
+                try pruneOrphanedGeocodes()
+            }
+            try Self.execute(handle,"COMMIT")
+        } catch { try? Self.execute(handle,"ROLLBACK"); throw error }
+    }
+    private func pruneOrphanedGeocodes() throws {
+        try run("""
+        DELETE FROM geocode_cache
+        WHERE NOT EXISTS (
+            SELECT 1 FROM location_pings
+            WHERE kind='geographic'
+              AND latitude IS NOT NULL
+              AND longitude IS NOT NULL
+              AND replace(replace(printf('%.3f,%.3f', latitude, longitude), '-0.000,', '0.000,'), ',-0.000', ',0.000') = geocode_cache.key
+        )
+        """)
     }
     public func setSetting(key: String, value: String) throws {
         try run("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [.text(key),.text(value)])

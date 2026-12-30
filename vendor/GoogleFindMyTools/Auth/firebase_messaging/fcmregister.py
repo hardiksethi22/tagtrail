@@ -82,7 +82,7 @@ class FcmRegisterConfig:
     android_package: str | None = None
     android_cert_sha1: str | None = None
 
-    def __postinit__(self) -> None:
+    def __post_init__(self) -> None:
         if self.persistend_ids is None:
             self.persistend_ids = []
 
@@ -93,8 +93,16 @@ def _normalize_sha1_fingerprint(v: str) -> str:
         raise ValueError(f"Invalid SHA-1 fingerprint: {v!r}")
     return h
 
+
+def _parse_expires_in(value: Any) -> float:
+    raw = str(value).strip()
+    if raw.endswith("s"):
+        raw = raw[:-1]
+    return float(raw)
+
 class FcmRegister:
-    CLIENT_TIMEOUT = ClientTimeout(total=100)
+    CLIENT_TIMEOUT = ClientTimeout(total=15)
+    DEFAULT_RETRIES = 3
 
     def __init__(
         self,
@@ -104,6 +112,8 @@ class FcmRegister:
         *,
         http_client_session: ClientSession | None = None,
         log_debug_verbose: bool = False,
+        client_timeout: ClientTimeout | None = None,
+        max_retries: int | None = None,
     ):
         self.config = config
         self.credentials = credentials
@@ -113,6 +123,16 @@ class FcmRegister:
 
         self._http_client_session = http_client_session
         self._local_session: ClientSession | None = None
+        self.client_timeout = (
+            client_timeout if client_timeout is not None else self.CLIENT_TIMEOUT
+        )
+        self.max_retries = (
+            max(1, max_retries) if max_retries is not None else self.DEFAULT_RETRIES
+        )
+        total = self.client_timeout.total
+        self._retry_delay = (
+            min(0.5, max(0.0, total / 4)) if total is not None else 0.5
+        )
 
     def _get_checkin_payload(
         self, android_id: int | None = None, security_token: int | None = None
@@ -139,7 +159,22 @@ class FcmRegister:
     async def gcm_check_in_and_register(
         self,
     ) -> dict[str, Any] | None:
-        options = await self.gcm_check_in()
+        android_id = None
+        security_token = None
+        if isinstance(self.credentials, dict):
+            gcm = self.credentials.get("gcm")
+            if isinstance(gcm, dict):
+                raw_id = gcm.get("android_id")
+                raw_token = gcm.get("security_token")
+                if (
+                    raw_id is not None
+                    and raw_token is not None
+                    and str(raw_id).isdigit()
+                    and str(raw_token).isdigit()
+                ):
+                    android_id = int(raw_id)
+                    security_token = int(raw_token)
+        options = await self.gcm_check_in(android_id, security_token)
         if not options:
             raise RuntimeError("Unable to register and check in to gcm")
         gcm_credentials = await self.gcm_register(options)
@@ -147,8 +182,9 @@ class FcmRegister:
 
     async def gcm_check_in(
         self,
-        android_id: int | None = None,
-        security_token: int | None = None,
+        android_id: int | str | None = None,
+        security_token: int | str | None = None,
+        retries: int | None = None,
     ) -> dict[str, Any] | None:
         """
         perform check-in request
@@ -164,50 +200,54 @@ class FcmRegister:
         if self._log_debug_verbose:
             _logger.debug("GCM check in payload:\n%s", payload)
 
-        retries = 100
+        effective_retries = max(1, retries) if retries is not None else self.max_retries
         acir = None
         content = None
-        for try_num in range(retries):
+        for try_num in range(effective_retries):
             try:
                 async with self._session.post(
                     url=GCM_CHECKIN_URL,
                     headers={"Content-Type": "application/x-protobuf"},
                     data=payload.SerializeToString(),
-                    timeout=self.CLIENT_TIMEOUT,
+                    timeout=self.client_timeout,
                 ) as resp:
                     if resp.status == 200:
-                        acir = AndroidCheckinResponse()
-                        content = await resp.read()
-                        break
+                        candidate = AndroidCheckinResponse()
+                        candidate_bytes = await resp.read()
+                        candidate.ParseFromString(candidate_bytes)
+                        parsed = MessageToDict(candidate)
+                        if parsed.get("androidId") and parsed.get("securityToken"):
+                            acir = candidate
+                            content = candidate_bytes
+                            break
+                        text = "Missing androidId or securityToken in checkin response"
                     else:
                         text = await resp.text()
-                if acir and content:
-                    break
-                else:
-                    _logger.warning(
-                        "GCM checkin failed on attempt %s out "
-                        + "of %s with status: %s, %s",
-                        try_num + 1,
-                        retries,
-                        resp.status,
-                        text,
-                    )
+                _logger.warning(
+                    "GCM checkin failed on attempt %s out "
+                    + "of %s with status: %s, %s",
+                    try_num + 1,
+                    effective_retries,
+                    resp.status,
+                    text,
+                )
                 # retry without android id and security_token
                 payload = self._get_checkin_payload()
-                await asyncio.sleep(1)
+                if try_num + 1 < effective_retries:
+                    await asyncio.sleep(self._retry_delay)
             except Exception as e:
                 _logger.warning(
                     "Error during gcm checkin post attempt %s out of %s",
                     try_num + 1,
-                    retries,
+                    effective_retries,
                     exc_info=e,
                 )
-                await asyncio.sleep(1)
+                if try_num + 1 < effective_retries:
+                    await asyncio.sleep(self._retry_delay)
 
         if not acir or not content:
-            _logger.error("Unable to checkin to gcm after %s retries", retries)
+            _logger.error("Unable to checkin to gcm after %s retries", effective_retries)
             return None
-        acir.ParseFromString(content)
 
         if self._log_debug_verbose:
             msg = MessageToJson(acir, indent=4)
@@ -218,7 +258,7 @@ class FcmRegister:
     async def gcm_register(
         self,
         options: dict[str, Any],
-        retries: int = 100,
+        retries: int | None = None,
     ) -> dict[str, str] | None:
         """
         obtains a gcm token
@@ -247,27 +287,52 @@ class FcmRegister:
         if self._log_debug_verbose:
             _logger.debug("GCM Registration request: %s", body)
 
+        effective_retries = max(1, retries) if retries is not None else self.max_retries
         last_error: str | Exception | None = None
-        for try_num in range(retries):
+        for try_num in range(effective_retries):
             try:
                 async with self._session.post(
                     url=GCM_REGISTER_URL,
                     headers=headers,
                     data=body,
-                    timeout=self.CLIENT_TIMEOUT,
+                    timeout=self.client_timeout,
                 ) as resp:
                     response_text = await resp.text()
-                if "Error" in response_text:
+                    if resp.status != 200:
+                        _logger.warning(
+                            "GCM register request attempt %s out of %s failed with status %s: %s",
+                            try_num + 1,
+                            effective_retries,
+                            resp.status,
+                            response_text,
+                        )
+                        last_error = f"HTTP {resp.status}: {response_text}"
+                        if try_num + 1 < effective_retries:
+                            await asyncio.sleep(self._retry_delay)
+                        continue
+                stripped = response_text.strip()
+                if (
+                    stripped.startswith("Error")
+                    or "Error=" in stripped
+                    or "=" not in stripped
+                ):
                     _logger.warning(
                         "GCM register request attempt %s out of %s has failed with %s",
                         try_num + 1,
-                        retries,
+                        effective_retries,
                         response_text,
                     )
                     last_error = response_text
-                    await asyncio.sleep(1)
+                    if try_num + 1 < effective_retries:
+                        await asyncio.sleep(self._retry_delay)
                     continue
-                token = response_text.split("=")[1]
+                key, token = stripped.split("=", 1)
+                token = token.strip()
+                if key.strip() == "Error" or not token:
+                    last_error = response_text
+                    if try_num + 1 < effective_retries:
+                        await asyncio.sleep(self._retry_delay)
+                    continue
 
                 return {
                     "token": token,
@@ -281,12 +346,13 @@ class FcmRegister:
                 _logger.warning(
                     "Error during gcm auth request attempt %s out of %s",
                     try_num + 1,
-                    retries,
+                    effective_retries,
                     exc_info=e,
                 )
-                await asyncio.sleep(1)
+                if try_num + 1 < effective_retries:
+                    await asyncio.sleep(self._retry_delay)
 
-        errorstr = f"Unable to complete gcm auth request after {retries} tries"
+        errorstr = f"Unable to complete gcm auth request after {effective_retries} tries"
         if isinstance(last_error, Exception):
             _logger.error(errorstr, exc_info=last_error)
         else:
@@ -305,6 +371,8 @@ class FcmRegister:
     ) -> dict[str, Any] | None:
         if installation := await self.fcm_install():
             registration = await self.fcm_register(gcm_data, installation, keys)
+            if not registration:
+                return None
             return {
                 "registration": registration,
                 "installation": installation,
@@ -315,7 +383,7 @@ class FcmRegister:
         fid = bytearray(secrets.token_bytes(17))
         # Replace the first 4 bits with the FID header 0b0111.
         fid[0] = 0b01110000 + (fid[0] % 0b00010000)
-        fid64 = b64encode(fid).decode()
+        fid64 = urlsafe_b64encode(fid).decode("ascii").rstrip("=")
 
         hb_header = b64encode(
             json.dumps({"heartbeats": [], "version": 2}).encode()
@@ -336,14 +404,14 @@ class FcmRegister:
             url=url,
             headers=headers,
             data=json.dumps(payload),
-            timeout=self.CLIENT_TIMEOUT,
+            timeout=self.client_timeout,
         ) as resp:
             if resp.status == 200:
                 fcm_install = await resp.json()
 
                 return {
                     "token": fcm_install["authToken"]["token"],
-                    "expires_in": int(fcm_install["authToken"]["expiresIn"][:-1:]),
+                    "expires_in": _parse_expires_in(fcm_install["authToken"]["expiresIn"]),
                     "refresh_token": fcm_install["refreshToken"],
                     "fid": fcm_install["fid"],
                     "created_at": time.monotonic(),
@@ -362,7 +430,9 @@ class FcmRegister:
         ).decode()
         if not self.credentials:
             raise RuntimeError("Credentials must be set to refresh install token")
-        fcm_refresh_token = self.credentials["fcm"]["installation"]["refresh_token"]
+        installation = self.credentials["fcm"]["installation"]
+        fcm_refresh_token = installation["refresh_token"]
+        fid = installation["fid"]
 
         headers = {
             "Authorization": f"{AUTH_VERSION} {fcm_refresh_token}",
@@ -378,19 +448,19 @@ class FcmRegister:
         }
         url = (
             FCM_INSTALLATION + f"projects/{self.config.project_id}/"
-            "installations/{fid}/authTokens:generate"
+            f"installations/{fid}/authTokens:generate"
         )
         async with self._session.post(
             url=url,
             headers=headers,
             data=json.dumps(payload),
-            timeout=self.CLIENT_TIMEOUT,
+            timeout=self.client_timeout,
         ) as resp:
             if resp.status == 200:
                 fcm_refresh = await resp.json()
                 return {
                     "token": fcm_refresh["token"],
-                    "expires_in": int(fcm_refresh["expiresIn"][:-1:]),
+                    "expires_in": _parse_expires_in(fcm_refresh["expiresIn"]),
                     "created_at": time.monotonic(),
                 }
             else:
@@ -428,7 +498,7 @@ class FcmRegister:
         gcm_data: dict,
         installation: dict,
         keys: dict,
-        retries: int = 2,
+        retries: int | None = None,
     ) -> dict[str, Any] | None:
         headers = {
             "x-goog-api-key": self.config.api_key,
@@ -453,13 +523,14 @@ class FcmRegister:
         if self._log_debug_verbose:
             _logger.debug("FCM registration data: %s", payload)
 
-        for try_num in range(retries):
+        effective_retries = max(1, retries) if retries is not None else min(2, self.max_retries)
+        for try_num in range(effective_retries):
             try:
                 async with self._session.post(
                     url=url,
                     headers=headers,
                     data=json.dumps(payload),
-                    timeout=self.CLIENT_TIMEOUT,
+                    timeout=self.client_timeout,
                 ) as resp:
                     if resp.status == 200:
                         fcm = await resp.json()
@@ -470,19 +541,49 @@ class FcmRegister:
                             "Error during fmc register request "
                             "attempt %s out of %s: %s",
                             try_num + 1,
-                            retries,
+                            effective_retries,
                             text,
                         )
+                        if try_num + 1 < effective_retries:
+                            await asyncio.sleep(self._retry_delay)
 
             except Exception as e:
                 _logger.error(  # pylint: disable=duplicate-code
                     "Error during fmc register request attempt %s out of %s",
                     try_num + 1,
-                    retries,
+                    effective_retries,
                     exc_info=e,
                 )
-                await asyncio.sleep(1)
+                if try_num + 1 < effective_retries:
+                    await asyncio.sleep(self._retry_delay)
         return None
+
+    async def _register_with_gcm_options(self, gcm_options: dict[str, Any]) -> dict[str, Any]:
+        keys = self.generate_keys()
+        gcm_data = await self.gcm_register(gcm_options)
+        if gcm_data is None:
+            raise RuntimeError(
+                "Unable to establish subscription with Google Cloud Messaging."
+            )
+        self._log_verbose("GCM subscription: %s", gcm_data)
+
+        fcm_data = await self.fcm_install_and_register(gcm_data, keys)
+        if not fcm_data or not fcm_data.get("registration"):
+            raise RuntimeError("Unable to register with fcm")
+        self._log_verbose("FCM registration: %s", fcm_data)
+        res: dict[str, Any] = {
+            "keys": keys,
+            "gcm": gcm_data,
+            "fcm": fcm_data,
+            "config": {
+                "bundle_id": self.config.bundle_id,
+                "project_id": self.config.project_id,
+                "vapid_key": self.config.vapid_key,
+            },
+        }
+        self._log_verbose("Credential: %s", res)
+        _logger.info("Registered with FCM")
+        return res
 
     async def checkin_or_register(self) -> dict[str, Any]:
         """Check in if you have credentials otherwise register as a new client.
@@ -493,11 +594,28 @@ class FcmRegister:
             point application.
         """
         if self.credentials:
+            old_android_id = str(self.credentials["gcm"]["android_id"])
+            old_security_token = str(self.credentials["gcm"]["security_token"])
             gcm_response = await self.gcm_check_in(
-                self.credentials["gcm"]["android_id"],
-                self.credentials["gcm"]["security_token"],
+                old_android_id,
+                old_security_token,
             )
             if gcm_response:
+                new_android_id = str(gcm_response.get("androidId") or "")
+                new_security_token = str(gcm_response.get("securityToken") or "")
+                if (
+                    new_android_id
+                    and new_security_token
+                    and (
+                        new_android_id != old_android_id
+                        or new_security_token != old_security_token
+                    )
+                ):
+                    self.credentials = await self._register_with_gcm_options(
+                        gcm_response
+                    )
+                    if self.credentials_updated_callback:
+                        self.credentials_updated_callback(self.credentials)
                 return self.credentials
 
         self.credentials = await self.register()
@@ -527,7 +645,7 @@ class FcmRegister:
         self._log_verbose("GCM subscription: %s", gcm_data)
 
         fcm_data = await self.fcm_install_and_register(gcm_data, keys)
-        if not fcm_data:
+        if not fcm_data or not fcm_data.get("registration"):
             raise RuntimeError("Unable to register with fcm")
         self._log_verbose("FCM registration: %s", fcm_data)
         res: dict[str, Any] = {

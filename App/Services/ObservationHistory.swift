@@ -11,14 +11,15 @@ enum ObservationHistory {
 
     static func exportRows(database: Database, deviceID: String, sinceMS: Int64?) async throws -> [Sighting] {
         var rows: [Sighting] = []
-        var offset = 0
+        var cursor: ObservationCursor?
         let pageSize = 5_000
         while rows.count < exportRowCap {
             try Task.checkCancellation()
-            let page = try await database.observations(deviceID: deviceID, sinceMS: sinceMS, limit: pageSize, offset: offset)
+            let limit = min(pageSize, exportRowCap - rows.count)
+            let page = try await database.observations(deviceID: deviceID, sinceMS: sinceMS, after: cursor, limit: limit)
             rows.append(contentsOf: page)
-            if page.count < pageSize || rows.count >= exportRowCap { return rows }
-            offset += page.count
+            guard let last = page.last, page.count == limit, rows.count < exportRowCap else { return rows }
+            cursor = ObservationCursor(effectiveTimeMS: last.effectiveTimeMS, id: last.id)
         }
         return rows
     }

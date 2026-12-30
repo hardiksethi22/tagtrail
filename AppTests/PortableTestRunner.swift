@@ -90,7 +90,21 @@ enum AppServiceChecks {
             ("browser-locator-bundle-and-regular-file", { try $0.testBrowserLocatorRejectsDirectoriesAndResolvesAppBundleExecutable() }),
             ("demo-auth-preserves-workspace", { try await $0.testDemoAuthFailureAndCancelPreserveDemoWorkspace() }),
             ("rapid-history-window-switch", { try await $0.testRapidHistoryWindowSwitchMatchesFinalWindow() }),
-            ("retention-confirmation-predicate", { $0.testRetentionConfirmationPredicateHandlesForeverToBoundedDays() })
+            ("retention-confirmation-predicate", { $0.testRetentionConfirmationPredicateHandlesForeverToBoundedDays() }),
+            ("demo-seeds-all-devices-and-search-label", { try await $0.testDemoSeedsAllDevicesWithoutImmediateCooldownAndUpdatesSearchLabel() }),
+            ("live-offline-local-history-fallback", { try await $0.testActivateLiveWorkspaceFallsBackToLocalHistoryWhenOffline() }),
+            ("web-auth-and-live-progress", { try await $0.testWebAuthRequestContractAndLiveProgressStreaming() }),
+            ("device-summaries-stages-and-geocoding-opt-in", { try await $0.testDeviceSummariesStageDescriptionsAndInitialGeocodingOptIn() }),
+            ("delete-history-guards-nil-and-purges-addresses", { try await $0.testDeleteHistoryGuardsNilAndPurgesAddressesAndSummaries() }),
+            ("demo-live-isolation", { try await $0.testDemoAndLiveIsolateCoordinatorAddressesAndSettings() }),
+            ("restore-cancelled-by-enter-demo", { try await $0.testRestoreLiveConnectionCancelledByEnterDemo() }),
+            ("geocode-negative-zero-normalization", { try await $0.testGeocodingServiceNormalizesNegativeZeroAndReturnsResolutionStatus() }),
+            ("app-model-revamp-properties-and-select-and-poll", { try await $0.testAppModelRevampPropertiesAndSelectDeviceAndPoll() }),
+            ("worker-unlock-url-bypasses-poll-gate", { try await $0.testWorkerUnlockURLBypassesActivePollGate() }),
+            ("local-credential-store-encryption-and-permissions", { try $0.testLocalCredentialStoreEncryptsAtRestEnforcesPermissionsAndMerges() }),
+            ("sound-commands-bypass-poll-gate", { try await $0.testSoundCommandsWorkAndBypassPollGate() }),
+            ("app-model-sound-bypasses-poll-cooldown", { try await $0.testAppModelSoundBypassesPollCooldownAndUpdatesState() }),
+            ("app-model-movement-alerts-and-cooldown", { try await $0.testAppModelMovementAlertsDeliverOnceAndRespectCooldownAndToggle() })
         ]
         for (name, operation) in tests {
             let test = ServiceTests()

@@ -6,6 +6,7 @@ import TagTrailCore
 @main
 struct TagTrailApp: App {
     @NSApplicationDelegateAdaptor(TagTrailAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var model: AppModel
 
     init() {
@@ -19,9 +20,9 @@ struct TagTrailApp: App {
         Window("TagTrail", id: "main") {
             RootContentView()
                 .environment(model)
-                .frame(minWidth: 880, minHeight: 580)
+                .frame(minWidth: 960, minHeight: 620)
         }
-        .defaultSize(width: 1180, height: 760)
+        .defaultSize(width: 1240, height: 800)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -30,10 +31,24 @@ struct TagTrailApp: App {
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(!model.canExportOrPoll)
             }
+
+            CommandGroup(after: .windowArrangement) {
+                Button("TagTrail Workspace") {
+                    openWindow(id: "main")
+                }
+                .keyboardShortcut("1", modifiers: .command)
+            }
+
             CommandMenu("Tracker") {
-                Button("Poll Now") { model.startPollNow() }
+                Button("Locate Now") { model.startPollNow() }
                     .keyboardShortcut("r", modifiers: .command)
-                    .disabled(!model.canExportOrPoll || model.isBusy || model.cooldownRemainingSeconds > 0)
+                    .disabled(!model.canPollNow)
+
+                Button(model.ringingDeviceID != nil ? "Stop Sound" : "Play Sound") {
+                    model.toggleSoundForSelectedDevice()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!model.canPlaySound && model.ringingDeviceID == nil)
 
                 Button("Fit Trail to Sightings") { model.requestMapFit() }
                     .keyboardShortcut("0", modifiers: .command)
@@ -43,14 +58,52 @@ struct TagTrailApp: App {
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(!model.canFocusSelectedSighting)
 
+                Button("Find Sightings…") { model.requestSearchFocus() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(!model.onboardingComplete)
+
                 Divider()
 
-                ForEach(HistoryWindow.allCases) { window in
-                    Button("Window: \(window.rawValue)") {
-                        model.setHistoryWindow(window)
+                Picker("History Window", selection: Binding(
+                    get: { model.historyWindow },
+                    set: { model.setHistoryWindow($0) }
+                )) {
+                    ForEach(HistoryWindow.allCases) { window in
+                        Text("Window: \(window.rawValue)").tag(window)
                     }
-                    .disabled(!model.onboardingComplete)
                 }
+                .pickerStyle(.inline)
+                .disabled(!model.onboardingComplete)
+            }
+
+            CommandMenu("View") {
+                Button(model.isInspectorPresented ? "Hide History Drawer" : "Show History Drawer") {
+                    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                        model.toggleInspector()
+                    } else {
+                        withAnimation(TrailMotion.surface) {
+                            model.toggleInspector()
+                        }
+                    }
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(!model.onboardingComplete)
+
+                Divider()
+
+                Menu("Map Style") {
+                    Picker("Map Style", selection: Binding(
+                        get: { model.mapStyle },
+                        set: { model.setMapStyle($0) }
+                    )) {
+                        ForEach(MapStyleOption.allCases) { option in
+                            Text(option.label).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+                .disabled(!model.onboardingComplete)
             }
         }
 
@@ -100,6 +153,23 @@ final class TagTrailAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            if let window = sender.windows.first(where: { $0.canBecomeMain && !$0.isMiniaturized }) {
+                window.makeKeyAndOrderFront(nil)
+            } else if let window = sender.windows.first(where: { $0.canBecomeMain }) {
+                window.deminiaturize(nil)
+                window.makeKeyAndOrderFront(nil)
+            }
+            sender.activate()
+        }
+        return true
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
     }
 }
 

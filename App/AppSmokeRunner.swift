@@ -200,11 +200,11 @@ enum AppSmokeRunner {
                 "fcm": ["registration": ["token": "fixture"], "installation": ["token": "fixture", "refresh_token": "fixture"]]
             ]
         ]
-        try KeychainCredentialStore.validate(JSONSerialization.data(withJSONObject: credentials))
+        try LocalCredentialStore.validate(JSONSerialization.data(withJSONObject: credentials))
         let partial = try JSONSerialization.data(withJSONObject: [
             "username": "fixture@example.invalid",
             "fcm_credentials": ["gcm": ["android_id": "123456"]]
         ])
-        try KeychainCredentialStore.validateWorkerUpdate(partial)
+        try LocalCredentialStore.validateWorkerUpdate(partial)
     }
 }

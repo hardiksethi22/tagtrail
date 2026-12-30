@@ -47,6 +47,8 @@ def main():
     adapter = None
     logging.disable(logging.CRITICAL)
     def deadline_expired(signum, frame):
+        if emitter.defer_signal():
+            return
         raise WorkerError("timeout")
     signal.signal(signal.SIGALRM, deadline_expired)
     signal.signal(signal.SIGTERM, deadline_expired)
@@ -93,10 +95,12 @@ def main():
         fields = {"code": error.code}
         if error.retry_after_ms is not None:
             fields["retry_after_ms"] = error.retry_after_ms
-        emitter.emit("error", **fields)
-        stderr.write("TagTrailWorker: " + error.code + "\n")
-        stderr.flush()
-        return 1
+        if not emitter.terminal:
+            emitter.emit("error", **fields)
+            stderr.write("TagTrailWorker: " + error.code + "\n")
+            stderr.flush()
+            return 1
+        return 0
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         if adapter:

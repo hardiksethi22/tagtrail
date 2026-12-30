@@ -1,11 +1,11 @@
 import Foundation
-import Security
 import TagTrailCore
 
 private struct WorkerDeviceResult: Decodable {
     let id: String
     let name: String
     let network: String
+    let kind: String?
 }
 
 private struct WorkerSighting: Decodable {
@@ -82,25 +82,68 @@ private struct WorkerResult: Decodable {
 }
 
 struct GoogleTrackerProvider: TrackerProvider {
-    let credentials: KeychainCredentialStore
+    let credentials: LocalCredentialStore
     let transport: WorkerProcessClient
     let clock: any TagTrailClock
     var displayName: String { "Google Find Hub" }
 
-    init(credentials: KeychainCredentialStore, transport: WorkerProcessClient, clock: any TagTrailClock = SystemTagTrailClock()) {
+    init(credentials: LocalCredentialStore, transport: WorkerProcessClient, clock: any TagTrailClock = SystemTagTrailClock()) {
         self.credentials = credentials
         self.transport = transport
         self.clock = clock
     }
 
+    func securityDomainUnlockURL() async throws -> URL {
+        let events = try await perform(
+            WorkerRequest(command: .unlockURL, timeoutMS: 15_000),
+            hardTimeout: .seconds(20)
+        )
+        guard let result = events.last(where: { $0.name == "result" }),
+              let object = try? JSONSerialization.jsonObject(with: result.payload) as? [String: Any],
+              let rawURL = object["url"] as? String,
+              let url = URL(string: rawURL),
+              url.scheme == "https",
+              url.host == "accounts.google.com" else {
+            throw ProviderFailure.protocolError
+        }
+        return url
+    }
+
     func authenticate(using browser: BrowserAuthentication?) async throws {
-        if let browser { try credentials.saveSetupUsername(browser.accountName) }
+        try await authenticate(using: browser, onStage: { _ in })
+    }
+
+    func authenticate(
+        using browser: BrowserAuthentication?,
+        onStage: @escaping @Sendable (String) -> Void
+    ) async throws {
+        try await authenticate(using: browser, webAuth: nil, onStage: onStage)
+    }
+
+    func authenticate(
+        usingWebAuth webAuth: WebAuthentication,
+        onStage: @escaping @Sendable (String) -> Void = { _ in }
+    ) async throws {
+        try await authenticate(using: nil, webAuth: webAuth, onStage: onStage)
+    }
+
+    private func authenticate(
+        using browser: BrowserAuthentication?,
+        webAuth: WebAuthentication?,
+        onStage: @escaping @Sendable (String) -> Void
+    ) async throws {
+        if let browser {
+            let trimmedAccount = browser.accountName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedAccount.isEmpty {
+                try credentials.saveSetupUsername(trimmedAccount)
+            }
+        }
         let existing: Data?
         do {
             existing = try credentials.loadAuthenticationBundle()
         } catch CredentialStoreError.itemNotFound {
             existing = nil
-        } catch CredentialStoreError.keychain {
+        } catch CredentialStoreError.storage {
             throw ProviderFailure.credentialsLocked
         } catch CredentialStoreError.invalidBundle {
             throw ProviderFailure.authenticationRequired
@@ -108,14 +151,22 @@ struct GoogleTrackerProvider: TrackerProvider {
             throw ProviderFailure.internalError
         }
         let browserConfiguration = try browser?.workerConfiguration()
+        let webConfiguration = try webAuth?.workerConfiguration()
         let events = try await perform(
-            WorkerRequest(command: .authenticate, timeoutMS: 300_000, credentialBundle: existing, browserHelper: browserConfiguration),
-            hardTimeout: .seconds(305)
+            WorkerRequest(
+                command: .authenticate,
+                timeoutMS: 300_000,
+                credentialBundle: existing,
+                browserHelper: browserConfiguration,
+                webAuth: webConfiguration
+            ),
+            hardTimeout: .seconds(305),
+            onStage: onStage
         )
         _ = events
         do {
             _ = try credentials.load()
-        } catch CredentialStoreError.keychain {
+        } catch CredentialStoreError.storage {
             throw ProviderFailure.credentialsLocked
         } catch {
             throw ProviderFailure.authenticationRequired
@@ -130,17 +181,43 @@ struct GoogleTrackerProvider: TrackerProvider {
         )
         guard let result = try decodeResult(events),
               let devices = result.devices else { throw ProviderFailure.protocolError }
-        return devices.map { ProviderDevice(canonicID: $0.id, name: $0.name, network: $0.network) }
+        return devices.map { ProviderDevice(canonicID: $0.id, name: $0.name, network: $0.network, kind: $0.kind) }
     }
 
     func poll(device: TrackerDevice) async throws -> ProviderPollResult {
+        try await poll(device: device, onStage: nil)
+    }
+
+    func poll(device: TrackerDevice, onStage: (@Sendable (String) -> Void)?) async throws -> ProviderPollResult {
         let bundle = try loadCredentials()
         let events = try await perform(
             WorkerRequest(command: .poll, timeoutMS: 45_000, credentialBundle: bundle, deviceID: device.canonicID),
-            hardTimeout: .seconds(60)
+            hardTimeout: .seconds(60),
+            onStage: onStage ?? { _ in }
         )
         guard let terminal = events.last(where: { $0.name == "result" }) else { throw ProviderFailure.protocolError }
         return try Self.normalizedPoll(payload: terminal.payload, device: device, ingestedAtMS: Int64(clock.now.timeIntervalSince1970 * 1000))
+    }
+
+    func startSound(device: TrackerDevice) async throws -> Bool {
+        try await sendSoundCommand(.startSound, device: device)
+    }
+
+    func stopSound(device: TrackerDevice) async throws -> Bool {
+        try await sendSoundCommand(.stopSound, device: device)
+    }
+
+    private func sendSoundCommand(_ command: WorkerCommand, device: TrackerDevice) async throws -> Bool {
+        let bundle = try loadCredentials()
+        let events = try await perform(
+            WorkerRequest(command: command, timeoutMS: 20_000, credentialBundle: bundle, deviceID: device.canonicID),
+            hardTimeout: .seconds(30)
+        )
+        guard let terminal = events.last(where: { $0.name == "result" }),
+              let object = try? JSONSerialization.jsonObject(with: terminal.payload) as? [String: Any] else {
+            throw ProviderFailure.protocolError
+        }
+        return (object["acknowledged"] as? Bool) ?? false
     }
 
     static func normalizedPoll(payload: Data, device: TrackerDevice, ingestedAtMS: Int64) throws -> ProviderPollResult {
@@ -169,20 +246,40 @@ struct GoogleTrackerProvider: TrackerProvider {
         do { return try credentials.load() }
         catch CredentialStoreError.itemNotFound { throw ProviderFailure.authenticationRequired }
         catch CredentialStoreError.invalidBundle { throw ProviderFailure.authenticationRequired }
-        catch CredentialStoreError.keychain { throw ProviderFailure.credentialsLocked }
+        catch CredentialStoreError.storage { throw ProviderFailure.credentialsLocked }
         catch { throw ProviderFailure.internalError }
     }
 
-    private func perform(_ request: WorkerRequest, hardTimeout: Duration) async throws -> [WorkerEvent] {
+    private func perform(
+        _ request: WorkerRequest,
+        hardTimeout: Duration,
+        onStage: @escaping @Sendable (String) -> Void = { _ in }
+    ) async throws -> [WorkerEvent] {
+        let stageBox = LastStageBox()
         do {
-            return try await transport.request(request, hardTimeout: hardTimeout) { [credentials] payload in
+            return try await transport.request(
+                request,
+                hardTimeout: hardTimeout,
+                onProgress: { stage in
+                    stageBox.set(stage)
+                    onStage(stage)
+                }
+            ) { [credentials] payload in
                 try Self.persistCredentialUpdate(payload, store: credentials)
             }
         } catch WorkerTransportError.timeout {
+            if let stage = stageBox.value {
+                throw ProviderFailure.timeoutAt(stage: stage)
+            }
+            throw ProviderFailure.timeout
+        } catch ProviderFailure.timeout {
+            if let stage = stageBox.value {
+                throw ProviderFailure.timeoutAt(stage: stage)
+            }
             throw ProviderFailure.timeout
         } catch WorkerTransportError.cancelled {
             throw CancellationError()
-        } catch CredentialStoreError.keychain {
+        } catch CredentialStoreError.storage {
             throw ProviderFailure.credentialsLocked
         } catch CredentialStoreError.invalidBundle {
             throw ProviderFailure.protocolError
@@ -191,6 +288,11 @@ struct GoogleTrackerProvider: TrackerProvider {
         } catch WorkerTransportError.malformedOutput, WorkerTransportError.unexpectedEvent,
                 WorkerTransportError.missingTerminal, WorkerTransportError.outputLimit {
             throw ProviderFailure.protocolError
+        } catch ProviderFailure.authenticationRequired {
+            if stageBox.value == "browser-signin-rejected" {
+                throw ProviderFailure.browserSignInRejected
+            }
+            throw ProviderFailure.authenticationRequired
         } catch let failure as ProviderFailure {
             throw failure
         } catch is CancellationError {
@@ -200,7 +302,7 @@ struct GoogleTrackerProvider: TrackerProvider {
         }
     }
 
-    private static func persistCredentialUpdate(_ payload: Data, store: KeychainCredentialStore) throws {
+    private static func persistCredentialUpdate(_ payload: Data, store: LocalCredentialStore) throws {
         guard let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
               let encoded = object["credential_bundle"],
               JSONSerialization.isValidJSONObject(encoded) else { throw ProviderFailure.protocolError }
@@ -213,4 +315,11 @@ struct GoogleTrackerProvider: TrackerProvider {
         do { return try JSONDecoder().decode(WorkerResult.self, from: event.payload) }
         catch { throw ProviderFailure.protocolError }
     }
+}
+
+private final class LastStageBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stage: String?
+    var value: String? { lock.lock(); defer { lock.unlock() }; return stage }
+    func set(_ value: String) { lock.lock(); stage = value; lock.unlock() }
 }

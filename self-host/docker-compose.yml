@@ -1,0 +1,33 @@
+services:
+  tagtrail:
+    build:
+      context: ..
+      dockerfile: self-host/Dockerfile
+    container_name: tagtrail-selfhost
+    restart: unless-stopped
+    # Bind strictly to localhost; front with Tailscale Serve, WireGuard, or a TLS reverse proxy.
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      TAGTRAIL_HOST: "0.0.0.0"
+      TAGTRAIL_PORT: "8787"
+      TAGTRAIL_DATA_DIR: "/data"
+      # Set a strong random token or let TagTrail auto-generate /data/.access-token (0600).
+      # TAGTRAIL_ACCESS_TOKEN: "replace-with-random-token"
+      # Optional background polling interval in seconds (0 disables automatic polling).
+      TAGTRAIL_POLL_INTERVAL_SECONDS: "900"
+      # Optional webhook URL (e.g. ntfy, Home Assistant, Slack) for movement alerts.
+      # TAGTRAIL_WEBHOOK_URL: "https://ntfy.sh/your-private-topic"
+      TAGTRAIL_MOVEMENT_THRESHOLD_METERS: "150"
+    volumes:
+      - tagtrail-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  tagtrail-data:

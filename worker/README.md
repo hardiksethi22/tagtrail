@@ -61,7 +61,7 @@ See [`fixtures/protocol-v1.json`](fixtures/protocol-v1.json) for shared examples
 Events contain `protocol_version`, `request_id`, and `event`. Nonterminal events:
 `ready`, `progress` (allowlisted stage in `payload`), and `credential_update`
 (new complete dictionary in **top-level** `credential_bundle`). The parent must
-persist the latter in Keychain promptly and must never log it. Terminal events
+persist the latter in its encrypted local store promptly and must never log it. Terminal events
 are `result` (`payload`) or `error` (**top-level** `code`, optional
 `retry_after_ms`), exactly one per request. Errors exit 1; results exit 0.
 Malformed input without a usable identifier uses request ID `invalid`; valid
@@ -71,12 +71,14 @@ Result schemas:
 
 * `doctor`: `{status:"ok", upstream_commit, python, cryptography, protobuf,
   protocol_version:1, live_account_verified:false}`.
-* `authenticate`: `{status:"authenticated", credential_storage:"parent-keychain"}`.
+* `authenticate`: `{status:"authenticated", credential_storage:"parent-local-encrypted"}`.
   This means a real scoped OAuth exchange succeeded and imported/shared owner-key
   material is available. It does not prove every tracker can be decrypted or
-  that the parent saved a Keychain update.
+  that the parent saved a credential update.
 * `list_devices`: `{devices:[{id,name,network:"google"}]}`. Only SPOT trackers
   are exposed; discovery does not mutate/register/refresh custom trackers.
+* `start_sound` / `stop_sound`: `{status:"sent", action:"start_sound"|"stop_sound", acknowledged:true|false}`.
+  Validates `device_id`, registers FCM, submits `ExecuteActionSoundType` with `DEVICE_COMPONENT_UNSPECIFIED` via `nbe_execute_action`, and waits briefly for an optional matching push acknowledgement.
 * `poll`: `{sightings:[...],rejected_count}`. Geographic sightings contain
   `device_id`, `kind:"geographic"`, latitude/longitude, nullable
   altitude/accuracy, optional `provider_timestamp_ms`,
@@ -137,6 +139,23 @@ vault callback. It is **not** a fictional generic OAuth sign-in:
 ```json
 {"protocol_version":1,"request_id":"setup","command":"authenticate","timeout_ms":300000,"credential_bundle":{"username":"YOUR_ACCOUNT_EMAIL"},"browser_helper":{"enabled":true,"chromedriver_path":"/absolute/path/to/a/matching/chromedriver","artifact_directory":"browser-artifacts"}}
 ```
+
+An optional `mode` field selects the browser backend (`"chromedriver"`, the
+default when omitted, or `"cdp"`). With `"mode":"cdp"`, pass `chrome_binary`
+(an absolute path to an installed Chromium-family executable); `chromedriver_path`
+is optional/ignored:
+
+```json
+{"protocol_version":1,"request_id":"setup","command":"authenticate","timeout_ms":300000,"credential_bundle":{},"browser_helper":{"enabled":true,"mode":"cdp","chrome_binary":"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome","artifact_directory":"browser-artifacts"}}
+```
+
+CDP mode launches the real browser directly with `--remote-debugging-port=0`,
+connects strictly to the loopback `DevToolsActivePort` WebSocket, does not copy
+cookies from the user's primary Chrome profile (avoiding macOS Keychain TCC
+prompts), injects no WebDriver flags, and receives `window.mm` callbacks via an
+origin-guarded `Runtime.addBinding` bridge instead of `alert()` dialogs.
+`DevToolsActivePort` is removed before launch and on cleanup; `auth-profile` is
+retained so Google sessions survive retries.
 
 Visible Chrome and a compatible preinstalled ChromeDriver are prerequisites.
 No auto-download, headless fallback, fake challenge answer, or stdin prompt is

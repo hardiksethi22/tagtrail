@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, ClientTimeout
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.serialization import load_der_private_key
 from google.protobuf.json_format import MessageToJson
@@ -68,6 +68,7 @@ from .proto.mcs_pb2 import (  # pylint: disable=no-name-in-module
 )
 
 _logger = logging.getLogger(__name__)
+MAX_MCS_MESSAGE_BYTES = 4 * 1024 * 1024
 
 OnNotificationCallable = Callable[[dict[str, Any], str, Any], None]
 CredentialsUpdatedCallable = Callable[[dict[str, Any]], None]
@@ -252,10 +253,11 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
             await self._do_writer_close()
 
             now = time.time()
-            time_since_last_login = now - self.last_login_time  # type: ignore[operator]
-            if time_since_last_login < self.config.reset_interval:
-                _logger.debug("%ss since last reset attempt.", time_since_last_login)
-                await asyncio.sleep(self.config.reset_interval - time_since_last_login)
+            if self.last_login_time is not None:
+                time_since_last_login = now - self.last_login_time
+                if time_since_last_login < self.config.reset_interval:
+                    _logger.debug("%ss since last reset attempt.", time_since_last_login)
+                    await asyncio.sleep(self.config.reset_interval - time_since_last_login)
 
             _logger.debug("Reestablishing connection")
             if not await self._connect_with_retry():
@@ -276,14 +278,14 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
     async def _read_varint32(self) -> int:
         res = 0
         shift = 0
-        while True:
+        while shift < 35:
             r = await self.reader.readexactly(1)  # type: ignore[union-attr]
             (b,) = struct.unpack("B", r)
             res |= (b & 0x7F) << shift
             if (b & 0x80) == 0:
-                break
+                return res
             shift += 7
-        return res
+        raise ValueError("varint32 overflow")
 
     @staticmethod
     def _encode_varint32(x: int) -> bytes:
@@ -334,13 +336,13 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
             size,
         )
 
-        if not size >= 0:
+        if not 0 <= size <= MAX_MCS_MESSAGE_BYTES:
             self._log_warn_with_limit("Unexpected message size %s", size)
-            return None
+            raise ConnectionError(f"Unexpected message size {size}")
 
         buf = await self.reader.readexactly(size)  # type: ignore[union-attr]
 
-        msg_class = next(iter([c for c, t in MCS_MESSAGE_TAG.items() if t == tag]))
+        msg_class = next((c for c, t in MCS_MESSAGE_TAG.items() if t == tag), None)
         if not msg_class:
             self._log_warn_with_limit("Unexpected message tag %s", tag)
             return None
@@ -396,18 +398,32 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
                 await self._reset()
 
     @staticmethod
+    def _b64url_decode(value: str) -> bytes:
+        raw = value.strip().encode("ascii")
+        raw += b"=" * (-len(raw) % 4)
+        return urlsafe_b64decode(raw)
+
+    @staticmethod
+    def _extract_header_param(header: str, name: str) -> str:
+        for part in header.replace(",", ";").split(";"):
+            key, sep, value = part.strip().partition("=")
+            if sep and key.strip() == name:
+                return value.strip()
+        raise RuntimeError(f"couldn't find {name} in header")
+
+    @staticmethod
     def _decrypt_raw_data(
         credentials: dict[str, dict[str, str]],
         crypto_key_str: str,
         salt_str: str,
         raw_data: bytes,
     ) -> bytes:
-        crypto_key = urlsafe_b64decode(crypto_key_str.encode("ascii"))
-        salt = urlsafe_b64decode(salt_str.encode("ascii"))
+        crypto_key = FcmPushClient._b64url_decode(crypto_key_str)
+        salt = FcmPushClient._b64url_decode(salt_str)
         der_data_str = credentials["keys"]["private"]
-        der_data = urlsafe_b64decode(der_data_str.encode("ascii") + b"========")
+        der_data = FcmPushClient._b64url_decode(der_data_str)
         secret_str = credentials["keys"]["secret"]
-        secret = urlsafe_b64decode(secret_str.encode("ascii") + b"========")
+        secret = FcmPushClient._b64url_decode(secret_str)
         privkey = load_der_private_key(
             der_data, password=None, backend=default_backend()
         )
@@ -449,8 +465,12 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
         ):
             # The deleted_messages message does not contain data.
             return
-        crypto_key = self._app_data_by_key(msg, "crypto-key")[3:]  # strip dh=
-        salt = self._app_data_by_key(msg, "encryption")[5:]  # strip salt=
+        crypto_key = self._extract_header_param(
+            self._app_data_by_key(msg, "crypto-key"), "dh"
+        )
+        salt = self._extract_header_param(
+            self._app_data_by_key(msg, "encryption"), "salt"
+        )
         subtype = self._app_data_by_key(msg, "subtype")
         if TYPE_CHECKING:
             assert self.credentials
@@ -466,10 +486,12 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
         decrypted = self._decrypt_raw_data(
             self.credentials, crypto_key, salt, msg.raw_data
         )
+        # Binary (non-JSON) payloads are valid; keep the raw bytes then.
+        decrypted_json = None
         with contextlib_suppress(json.JSONDecodeError, ValueError):
             decrypted_json = json.loads(decrypted.decode("utf-8"))
 
-        ret_val = decrypted_json if decrypted_json else decrypted
+        ret_val = decrypted_json if decrypted_json is not None else decrypted
         self._log_verbose(
             "Decrypted data for message %s is: %s", msg.persistent_id, ret_val
         )
@@ -578,7 +600,10 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
                         await self._reset()
 
     def _reset_error_count(self, error_type: ErrorType) -> None:
-        self.sequential_error_counters[error_type] = 0
+        # Leave counters absent until an error is actually counted so a
+        # healthy connection reports no error state at all.
+        if error_type in self.sequential_error_counters:
+            self.sequential_error_counters[error_type] = 0
 
     def _try_increment_error_count(self, error_type: ErrorType) -> bool:
         if error_type not in self.sequential_error_counters:
@@ -611,7 +636,7 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
             return
 
         if isinstance(msg, LoginResponse):
-            if str(msg.error):
+            if msg.HasField("error"):
                 _logger.error("Received login error response: %s", msg)
                 if self._try_increment_error_count(ErrorType.LOGIN):
                     await self._reset()
@@ -623,7 +648,14 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
             return
 
         if isinstance(msg, DataMessageStanza):
-            self._handle_data_message(msg)
+            try:
+                self._handle_data_message(msg)
+            except Exception as ex:
+                self._log_warn_with_limit(
+                    "Failed to decode or decrypt data message %s: %s",
+                    msg.persistent_id,
+                    type(ex).__name__,
+                )
             self.persistent_ids.append(msg.persistent_id)
             if self.config.send_selective_acknowledgements:
                 await self._send_selective_ack(msg.persistent_id)
@@ -643,7 +675,10 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
     async def _open_connection(
         host: str, port: int, ssl_context: ssl.SSLContext
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        return await asyncio.open_connection(host=host, port=port, ssl=ssl_context)
+        return await asyncio.wait_for(
+            asyncio.open_connection(host=host, port=port, ssl=ssl_context),
+            timeout=10.0,
+        )
 
     async def _connect(self) -> bool:
         try:
@@ -696,6 +731,7 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
     async def _listen(self) -> None:
         """listens for push notifications."""
         if not await self._connect_with_retry():
+            self._terminate()
             return
 
         try:
@@ -761,10 +797,13 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
             self.credentials,
             self.credentials_updated_callback,
             http_client_session=self._http_client_session,
+            client_timeout=ClientTimeout(total=15),
+            max_retries=2,
         )
-        self.credentials = await self.register.checkin_or_register()
-        # await self.register.fcm_refresh_install()
-        await self.register.close()
+        try:
+            self.credentials = await self.register.checkin_or_register()
+        finally:
+            await self.register.close()
         return self.credentials["fcm"]["registration"]["token"]
 
     async def start(self) -> None:

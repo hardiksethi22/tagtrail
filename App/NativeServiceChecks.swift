@@ -7,6 +7,7 @@ enum NativeServiceChecks {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         do {
             try await transport(directory: directory)
+            try await credentials(directory: directory)
             try await scheduling(directory: directory)
             try FileManager.default.removeItem(at: directory)
         } catch {
@@ -81,11 +82,48 @@ enum NativeServiceChecks {
         _ = try? await active.value
         do {
             let update = #"printf '{"protocol_version":1,"request_id":"%s","event":"credential_update","credential_bundle":{"username":"fixture@example.invalid"}}\n' "$id"; "# + result
-            _ = try await client(update).request(WorkerRequest(command: .doctor, timeoutMS: 1_000), hardTimeout: .seconds(3)) { _ in
+            _ = try await client(update).request(WorkerRequest(command: .doctor, timeoutMS: 1_000), hardTimeout: .seconds(3), onCredentialUpdate: { _ in
                 throw CredentialStoreError.invalidBundle
-            }
+            })
             throw DataError.database("credential-persistence-must-fail")
         } catch CredentialStoreError.invalidBundle {}
+    }
+
+    private static func credentials(directory: URL) async throws {
+        let credDir = directory.appendingPathComponent("cred-store", isDirectory: true)
+        let store = LocalCredentialStore(supportDirectory: credDir)
+        let bundle: [String: Any] = [
+            "username": "fixture@example.invalid",
+            "aas_token": "super-secret-aas-token-check",
+            "owner_key": String(repeating: "a", count: 64),
+            "fcm_credentials": [
+                "gcm": ["android_id": "123456", "security_token": "987654", "app_id": "fixture", "token": "fixture"],
+                "keys": ["private": "fixture", "public": "fixture", "secret": "fixture"],
+                "fcm": ["registration": ["token": "fixture"], "installation": ["token": "fixture", "refresh_token": "fixture"]]
+            ]
+        ]
+        let encoded = try JSONSerialization.data(withJSONObject: bundle)
+        try store.save(encoded)
+        let encURL = credDir.appendingPathComponent("credentials.enc")
+        let keyURL = credDir.appendingPathComponent(".credential-key")
+        let rawEnc = try Data(contentsOf: encURL)
+        try require(!String(decoding: rawEnc, as: UTF8.self).contains("super-secret-aas-token-check"), "credentials-encrypted-at-rest")
+        let dirMode = (try FileManager.default.attributesOfItem(atPath: credDir.path)[.posixPermissions] as? NSNumber)?.intValue
+        let encMode = (try FileManager.default.attributesOfItem(atPath: encURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        let keyMode = (try FileManager.default.attributesOfItem(atPath: keyURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        try require(dirMode == 0o700 && encMode == 0o600 && keyMode == 0o600, "credential-store-permissions")
+        try require(try store.load() == encoded, "credential-store-round-trip")
+        try store.saveSetupUsername("fixture@example.invalid")
+        let setupURL = credDir.appendingPathComponent("setup.json")
+        let setupMode = (try FileManager.default.attributesOfItem(atPath: setupURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        try require(setupMode == 0o600, "setup-permissions")
+        let update = try JSONSerialization.data(withJSONObject: ["fcm_credentials": ["gcm": ["token": "updated-token"]]])
+        try store.saveWorkerUpdate(update)
+        let merged = try JSONSerialization.jsonObject(with: store.load()) as? [String: Any]
+        let gcm = (merged?["fcm_credentials"] as? [String: Any])?["gcm"] as? [String: Any]
+        try require(merged?["aas_token"] as? String == "super-secret-aas-token-check" && gcm?["token"] as? String == "updated-token", "credential-store-merge")
+        try store.deleteConnectionItems()
+        try require(!FileManager.default.fileExists(atPath: encURL.path) && !FileManager.default.fileExists(atPath: keyURL.path) && !FileManager.default.fileExists(atPath: setupURL.path), "credential-store-delete")
     }
 
     private static func scheduling(directory: URL) async throws {
@@ -161,7 +199,7 @@ enum NativeServiceChecks {
         do {
             _ = try await locked.poll(device: devices[0], provider: CheckProvider(failure: .credentialsLocked), database: database, manual: true)
         } catch ProviderFailure.credentialsLocked {}
-        try require(await locked.isAuthenticationPaused(), "keychain-lock-pauses-account")
+        try require(await locked.isAuthenticationPaused(), "credential-lock-pauses-account")
         let authentication = PollCoordinator(clock: clock, jitter: { _ in 0 })
         do {
             _ = try await authentication.poll(device: devices[0], provider: CheckProvider(failure: .authenticationRequired), database: database, manual: true)

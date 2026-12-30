@@ -136,7 +136,58 @@ do {
     try check(count == 10_000 && indexed.count == 100 && queryDuration < .seconds(2),"10000 indexed retrieval threshold")
     let latest = try await db.latestObservations(deviceID:"d",limit:1)
     try check(latest.first?.id == "row-9999","latest page never selects oldest")
-    print("PASS core database/validity/identity/display/CSV/settings/geocode/mapping/retention")
+
+    let trackedDevice = TrackerDevice(id:"move-dev",profileID:"p",canonicID:"move-canonic",name:"Keys",network:"google",trackingEnabled:true)
+    let untrackedDevice = TrackerDevice(id:"move-dev",profileID:"p",canonicID:"move-canonic",name:"Keys",network:"google",trackingEnabled:false)
+    let moveNow: Int64 = 1_800_000_000_000
+    func geo(_ id: String, _ ageMS: Int64, _ lat: Double, _ lon: Double = 0, _ acc: Double? = 15) -> Sighting {
+        Sighting(id:id,deviceID:"move-dev",kind:.geographic,latitude:lat,longitude:lon,accuracy:acc,
+                 providerTimestampMS:moveNow - ageMS,timestampProvenance:"provider",ingestedAtMS:moveNow,source:"fixture")
+    }
+    // ~111m per 0.001 deg latitude
+    let continuous = [geo("c1",1_200_000,37.7700),geo("c2",600_000,37.7712),geo("c3",0,37.7724)]
+    let continuousAlert = MovementDetector.detect(device:trackedDevice,sightings:continuous,sensitivity:.balanced,
+                                                  lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow)
+    try check(continuousAlert != nil && continuousAlert?.stepCount == 2 && (continuousAlert?.distanceMeters ?? 0) > 200,
+              "movement detector continuous 2-step alert")
+    let jump = [geo("j1",300_000,37.7700),geo("j2",0,37.7740)] // ~445m
+    let jumpAlert = MovementDetector.detect(device:trackedDevice,sightings:jump,sensitivity:.balanced,
+                                            lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow)
+    try check(jumpAlert != nil && jumpAlert?.stepCount == 1 && (jumpAlert?.distanceMeters ?? 0) > 300,
+              "movement detector large single jump alert")
+    let jitter = [geo("s1",600_000,37.7700),geo("s2",300_000,37.7701),geo("s3",0,37.7702)] // ~11m steps
+    try check(MovementDetector.detect(device:trackedDevice,sightings:jitter,sensitivity:.sensitive,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector ignores stationary jitter")
+    let hugeAccuracy = [geo("a1",600_000,37.7700,0,250),geo("a2",300_000,37.7715,0,250),geo("a3",0,37.7730,0,250)] // ~167m < 500m
+    try check(MovementDetector.detect(device:trackedDevice,sightings:hugeAccuracy,sensitivity:.balanced,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector ignores huge accuracy uncertainty")
+    try check(MovementDetector.detect(device:trackedDevice,sightings:continuous,sensitivity:.balanced,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:moveNow - 60_000,nowMS:moveNow) == nil,
+              "movement detector cooldown suppression")
+    try check(MovementDetector.detect(device:trackedDevice,sightings:continuous,sensitivity:.balanced,
+                                      lastNotifiedSightingID:"c3",lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector duplicate sighting suppression")
+    try check(MovementDetector.detect(device:untrackedDevice,sightings:continuous,sensitivity:.balanced,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector ignores disabled tracker")
+    let sensitiveOnly = [geo("sv1",600_000,37.7700),geo("sv2",300_000,37.7707),geo("sv3",0,37.7714)] // ~78m steps
+    try check(MovementDetector.detect(device:trackedDevice,sightings:sensitiveOnly,sensitivity:.sensitive,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) != nil,
+              "movement detector sensitive threshold triggers")
+    try check(MovementDetector.detect(device:trackedDevice,sightings:sensitiveOnly,sensitivity:.balanced,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector balanced threshold rejects smaller steps")
+    try check(MovementDetector.detect(device:trackedDevice,sightings:jump,sensitivity:.large,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector large threshold rejects 445m jump")
+    let oldWindow = [geo("o1",7_200_000,37.7700),geo("o2",3_700_000,37.7800),geo("o3",0,37.7800)]
+    try check(MovementDetector.detect(device:trackedDevice,sightings:oldWindow,sensitivity:.sensitive,
+                                      lastNotifiedSightingID:nil,lastNotifiedAtMS:nil,nowMS:moveNow) == nil,
+              "movement detector ignores sightings outside window")
+
+    print("PASS core database/validity/identity/display/CSV/settings/geocode/mapping/retention/movement")
     print("PERFORMANCE 10000 ingestion=\(ingestDuration) indexed100=\(queryDuration)")
     try FileManager.default.removeItem(at:directory)
 } catch {

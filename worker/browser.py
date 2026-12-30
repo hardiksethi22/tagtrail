@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import threading
 import time
+import urllib.parse
 
 from worker.errors import WorkerError
 
@@ -11,6 +12,18 @@ from worker.errors import WorkerError
 # of deleting the profile after every attempt) means the Google session
 # survives, so retries and later re-connections start already signed in.
 AUTH_PROFILE = "auth-profile"
+
+
+_MM_SHIM_SCRIPT = """
+if (window === window.top && (location.origin === "https://accounts.google.com" || location.origin === "https://myaccount.google.com")) {
+  window.mm = {
+    setVaultSharedKeys: function(str, vaultKeys) {
+      alert(JSON.stringify({method:'setVaultSharedKeys', vaultKeys:vaultKeys}));
+    },
+    closeView: function() { alert(JSON.stringify({method:'closeView'})); }
+  };
+}
+"""
 
 
 def _browser_profile_root(binary):
@@ -56,6 +69,39 @@ def _page_url(driver):
         return driver.current_url or ""
     except Exception:
         return ""
+
+
+def _is_google_account_origin(url, *, myaccount_only=False):
+    """Strict HTTPS origin check for Google account pages."""
+    if not isinstance(url, str) or not url:
+        return False
+    parsed = urllib.parse.urlsplit(url)
+    allowed = ("myaccount.google.com",) if myaccount_only else ("accounts.google.com", "myaccount.google.com")
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname in allowed
+        and parsed.port in (None, 443)
+        and parsed.username is None
+        and parsed.password is None
+        and "\\" not in parsed.netloc
+    )
+
+
+def _extract_oauth_cookie_value(cookie):
+    """Return a trimmed oauth_token value if cookie looks valid for google.com."""
+    if not isinstance(cookie, dict):
+        return None
+    domain = cookie.get("domain")
+    if domain is not None:
+        if not isinstance(domain, str):
+            return None
+        host = domain.lstrip(".").lower()
+        if host != "google.com" and not host.endswith(".google.com"):
+            return None
+    value = cookie.get("value")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
 
 
 def _rejection_failure(driver):
@@ -131,7 +177,9 @@ def authenticate_browser(adapter):
     if not artifact_root.resolve().is_relative_to(Path.cwd().resolve()):
         raise WorkerError("protocol-error")
     username = adapter.cache.get_cached_value("username")
-    if not isinstance(username, str) or not username:
+    if username is None:
+        username = ""
+    if not isinstance(username, str):
         raise WorkerError("authentication-required")
     # One persistent, permission-restricted profile is reused across attempts
     # so the Google session is remembered; stale per-attempt directories are
@@ -187,76 +235,96 @@ def authenticate_browser(adapter):
         while token is None:
             adapter.remaining()
             if failure := _rejection_failure(driver):
+                adapter.emit("progress", payload={"stage": "browser-signin-rejected"})
                 raise failure
             try:
                 cookie = driver.get_cookie("oauth_token")
             except Exception:
                 cookie = None
-            if cookie and cookie.get("value"):
-                token = cookie["value"]
+            extracted = _extract_oauth_cookie_value(cookie)
+            if extracted:
+                token = extracted
                 break
             time.sleep(0.2)
-        adapter.fcm = FCMTransport(adapter.remaining)
-        adapter.fcm.register()
-        android_id = str(adapter.cache.get_cached_value("fcm_credentials")["gcm"]["android_id"])
-        original = gpsoauth._perform_auth_request
-        def bounded(data, proxies=None):
-            from worker.adapter import check_http
-            with requests.Session() as session:
-                session.mount(gpsoauth.AUTH_URL, gpsoauth.AuthHTTPAdapter())
-                session.headers.update({"Accept-Encoding": "identity",
-                                        "Content-type": "application/x-www-form-urlencoded",
-                                        "User-Agent": gpsoauth.USER_AGENT})
-                response = session.post(gpsoauth.AUTH_URL, data=data, verify=True,
-                                        timeout=min(15, adapter.remaining()))
-                check_http(response)
-                return gpsoauth.google.parse_auth_response(response.text)
-        gpsoauth._perform_auth_request = bounded
-        try:
-            exchanged = gpsoauth.exchange_token(username, token, android_id)
-        finally:
-            gpsoauth._perform_auth_request = original
-        if not exchanged.get("Token"):
-            raise WorkerError("authentication-required")
-        adapter.cache.set_cached_value("aas_token", exchanged["Token"])
-        if exchanged.get("Email"):
-            adapter.cache.set_cached_value("username", exchanged["Email"])
-        driver.get("https://accounts.google.com/")
-        while not _page_url(driver).startswith("https://myaccount.google.com"):
-            adapter.remaining()
-            if failure := _rejection_failure(driver):
-                raise failure
-            time.sleep(0.2)
-        driver.get(get_security_domain_request_url())
-        driver.execute_script("""
-            window.mm = {
-              setVaultSharedKeys: function(str, vaultKeys) {
-                alert(JSON.stringify({method:'setVaultSharedKeys', vaultKeys:vaultKeys}));
-              },
-              closeView: function() { alert(JSON.stringify({method:'closeView'})); }
-            };
-        """)
-        while True:
-            adapter.remaining()
-            page_url = _page_url(driver)
-            if not (page_url.startswith("https://accounts.google.com/")
-                    or page_url.startswith("https://myaccount.google.com/")):
-                time.sleep(0.1)
-                continue
+        with adapter._atomic_credentials():
+            adapter.fcm = FCMTransport(adapter.remaining)
+            adapter.fcm.register()
+            fcm_credentials = adapter.cache.get_cached_value("fcm_credentials")
+            if not isinstance(fcm_credentials, dict):
+                raise WorkerError("authentication-required")
             try:
-                alert = driver.switch_to.alert
-                data = json.loads(alert.text)
-                alert.accept()
-                if data.get("method") == "setVaultSharedKeys":
-                    shared = get_fmdn_shared_key(data["vaultKeys"])
+                android_id = str(fcm_credentials["gcm"]["android_id"])
+            except (KeyError, TypeError):
+                raise WorkerError("authentication-required") from None
+            exchanged = adapter.exchange_oauth_token(username, token, android_id)
+            adapter.cache.set_cached_value("aas_token", exchanged["Token"])
+            raw_email = exchanged.get("Email")
+            resolved_email = (
+                raw_email.strip()
+                if isinstance(raw_email, str) and raw_email.strip()
+                else username.strip()
+            )
+            if not resolved_email:
+                raise WorkerError("authentication-required")
+            adapter.cache.set_cached_value("username", resolved_email)
+            driver.get("https://accounts.google.com/")
+            while not _is_google_account_origin(_page_url(driver), myaccount_only=True):
+                adapter.remaining()
+                if failure := _rejection_failure(driver):
+                    adapter.emit("progress", payload={"stage": "browser-signin-rejected"})
+                    raise failure
+                time.sleep(0.2)
+            cdp_injected = False
+            try:
+                driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
+                    "source": _MM_SHIM_SCRIPT,
+                })
+                cdp_injected = True
+            except Exception:
+                pass
+            driver.get(get_security_domain_request_url())
+            if not cdp_injected:
+                driver.execute_script(_MM_SHIM_SCRIPT)
+            while True:
+                adapter.remaining()
+                if failure := _rejection_failure(driver):
+                    adapter.emit("progress", payload={"stage": "browser-signin-rejected"})
+                    raise failure
+                page_url = _page_url(driver)
+                if not _is_google_account_origin(page_url):
+                    try:
+                        driver.switch_to.alert.dismiss()
+                    except NoAlertPresentException:
+                        pass
+                    time.sleep(0.1)
+                    continue
+                try:
+                    alert = driver.switch_to.alert
+                    raw_text = alert.text
+                    alert.accept()
+                except NoAlertPresentException:
+                    time.sleep(0.1)
+                    continue
+                try:
+                    data = json.loads(raw_text)
+                except (ValueError, TypeError):
+                    raise WorkerError("decryption-error") from None
+                if not isinstance(data, dict):
+                    raise WorkerError("decryption-error")
+                method = data.get("method")
+                if method == "setVaultSharedKeys":
+                    if "vaultKeys" not in data or not isinstance(data["vaultKeys"], str):
+                        raise WorkerError("decryption-error")
+                    try:
+                        shared = get_fmdn_shared_key(data["vaultKeys"])
+                    except Exception:
+                        raise WorkerError("decryption-error") from None
                     if not shared:
                         raise WorkerError("decryption-error")
                     adapter.cache.set_cached_value("shared_key", shared.hex())
                     break
-                if data.get("method") == "closeView":
+                if method == "closeView":
                     raise WorkerError("authentication-required")
-            except NoAlertPresentException:
-                time.sleep(0.1)
     finally:
         if driver:
             close_owned_browser(driver, owned)

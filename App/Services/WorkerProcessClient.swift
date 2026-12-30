@@ -3,7 +3,16 @@ import CoreFoundation
 import Darwin
 
 enum WorkerCommand: String, Codable, Sendable {
-    case doctor, authenticate, listDevices = "list_devices", poll
+    case doctor
+    case unlockURL = "unlock_url"
+    case authenticate
+    case listDevices = "list_devices"
+    case poll
+    case startSound = "start_sound"
+    case stopSound = "stop_sound"
+    case appleLogin = "apple_login"
+    case appleSubmit2FA = "apple_submit_2fa"
+    case parseAccessory = "parse_accessory"
 }
 
 struct WorkerRequest: Sendable {
@@ -13,14 +22,29 @@ struct WorkerRequest: Sendable {
     let credentialBundle: Data?
     let deviceID: String?
     let browserHelper: Data?
+    let webAuth: Data?
+    let appleAuth: Data?
+    let accessoryData: Data?
 
-    init(command: WorkerCommand, timeoutMS: Int, credentialBundle: Data? = nil, deviceID: String? = nil, browserHelper: Data? = nil) {
+    init(
+        command: WorkerCommand,
+        timeoutMS: Int,
+        credentialBundle: Data? = nil,
+        deviceID: String? = nil,
+        browserHelper: Data? = nil,
+        webAuth: Data? = nil,
+        appleAuth: Data? = nil,
+        accessoryData: Data? = nil
+    ) {
         self.requestID = UUID().uuidString
         self.command = command
         self.timeoutMS = timeoutMS
         self.credentialBundle = credentialBundle
         self.deviceID = deviceID
         self.browserHelper = browserHelper
+        self.webAuth = webAuth
+        self.appleAuth = appleAuth
+        self.accessoryData = accessoryData
     }
 
     func encodedLine() throws -> Data {
@@ -42,6 +66,24 @@ struct WorkerRequest: Sendable {
                 throw WorkerTransportError.malformedOutput
             }
             object["browser_helper"] = helper
+        }
+        if let webAuth {
+            guard let auth = try JSONSerialization.jsonObject(with: webAuth) as? [String: Any] else {
+                throw WorkerTransportError.malformedOutput
+            }
+            object["web_auth"] = auth
+        }
+        if let appleAuth {
+            guard let auth = try JSONSerialization.jsonObject(with: appleAuth) as? [String: Any] else {
+                throw WorkerTransportError.malformedOutput
+            }
+            object["apple_auth"] = auth
+        }
+        if let accessoryData {
+            guard let accessory = try JSONSerialization.jsonObject(with: accessoryData) as? [String: Any] else {
+                throw WorkerTransportError.malformedOutput
+            }
+            object["accessory_data"] = accessory
         }
         var data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         data.append(0x0A)
@@ -70,29 +112,71 @@ enum WorkerTransportError: Error {
 final class WorkerProcessClient: @unchecked Sendable {
     private let lock = NSLock()
     private let gate = WorkerRequestGate()
-    private var activeProcesses: [String: Process] = [:]
+    private let unlockGate = WorkerRequestGate()
+    private let soundGate = WorkerRequestGate()
+    private var activeProcesses: [String: OwnedProcess] = [:]
     private var cancelledRequests = Set<String>()
-    private let maxLineBytes = 1_048_576
-    private let maxOutputBytes = 8 * 1_048_576
+    private let maxLineBytes: Int
+    private let maxOutputBytes: Int
+    private let entrypointModule: String
+    private let bundledArguments: [String]
     private let configuredWorkingDirectory: URL?
     private let configuredExecutable: URL?
     private let configuredArguments: [String]
 
-    init(workingDirectory: URL? = nil, executableURL: URL? = nil, arguments: [String] = []) {
+    init(
+        workingDirectory: URL? = nil,
+        executableURL: URL? = nil,
+        arguments: [String] = [],
+        entrypointModule: String = "worker.entrypoint",
+        bundledArguments: [String] = [],
+        maxLineBytes: Int = 1_048_576,
+        maxOutputBytes: Int = 8 * 1_048_576
+    ) {
         self.configuredWorkingDirectory = workingDirectory
         self.configuredExecutable = executableURL
         self.configuredArguments = arguments
+        self.entrypointModule = entrypointModule
+        self.bundledArguments = bundledArguments
+        self.maxLineBytes = maxLineBytes
+        self.maxOutputBytes = maxOutputBytes
+    }
+
+    static func appleWorker(
+        workingDirectory: URL? = nil,
+        executableURL: URL? = nil,
+        arguments: [String] = []
+    ) -> WorkerProcessClient {
+        WorkerProcessClient(
+            workingDirectory: workingDirectory,
+            executableURL: executableURL,
+            arguments: arguments,
+            entrypointModule: "worker.apple_main",
+            bundledArguments: ["--apple"],
+            maxLineBytes: 4 * 1_048_576,
+            maxOutputBytes: 16 * 1_048_576
+        )
     }
 
     func request(
         _ request: WorkerRequest,
         hardTimeout: Duration,
+        onProgress: @escaping @Sendable (String) -> Void = { _ in },
         onCredentialUpdate: @escaping @Sendable (Data) throws -> Void = { _ in }
     ) async throws -> [WorkerEvent] {
         try Task.checkCancellation()
-        guard await gate.acquire() else { throw CancellationError() }
+        let requestGate: WorkerRequestGate
+        switch request.command {
+        case .unlockURL:
+            requestGate = unlockGate
+        case .startSound, .stopSound:
+            requestGate = soundGate
+        default:
+            requestGate = gate
+        }
+        guard await requestGate.acquire() else { throw CancellationError() }
         if Task.isCancelled {
-            await gate.release()
+            await requestGate.release()
             throw CancellationError()
         }
         do {
@@ -100,7 +184,12 @@ final class WorkerProcessClient: @unchecked Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
-                        let events = try self.run(request, hardTimeout: hardTimeout, onCredentialUpdate: onCredentialUpdate)
+                        let events = try self.run(
+                            request,
+                            hardTimeout: hardTimeout,
+                            onProgress: onProgress,
+                            onCredentialUpdate: onCredentialUpdate
+                        )
                         continuation.resume(returning: events)
                     } catch {
                         continuation.resume(throwing: error)
@@ -110,10 +199,10 @@ final class WorkerProcessClient: @unchecked Sendable {
             } onCancel: {
                 self.terminate(requestID: request.requestID)
             }
-            await gate.release()
+            await requestGate.release()
             return result
         } catch {
-            await gate.release()
+            await requestGate.release()
             throw error
         }
     }
@@ -121,16 +210,22 @@ final class WorkerProcessClient: @unchecked Sendable {
     private func run(
         _ request: WorkerRequest,
         hardTimeout: Duration,
+        onProgress: @escaping @Sendable (String) -> Void,
         onCredentialUpdate: @escaping @Sendable (Data) throws -> Void
     ) throws -> [WorkerEvent] {
         let override = configuredExecutable.map {
             WorkerLaunch(executableURL: $0, arguments: configuredArguments,
                          workingDirectory: configuredWorkingDirectory ?? Self.defaultSupportDirectory())
         }
-        guard let launch = override ?? Self.workerLaunch(configuredWorkingDirectory: configuredWorkingDirectory) else {
+        guard let launch = override ?? Self.workerLaunch(
+            configuredWorkingDirectory: configuredWorkingDirectory,
+            entrypointModule: entrypointModule,
+            bundledArguments: bundledArguments
+        ) else {
             throw WorkerTransportError.unavailable
         }
         let process = Process()
+        let owned = OwnedProcess(process)
         let input = Pipe(), output = Pipe(), errors = Pipe()
         process.executableURL = launch.executableURL
         process.arguments = launch.arguments
@@ -147,10 +242,11 @@ final class WorkerProcessClient: @unchecked Sendable {
         do {
             try process.run()
         } catch {
+            owned.markExited()
             throw WorkerTransportError.launchFailed
         }
         lock.lock()
-        activeProcesses[request.requestID] = process
+        activeProcesses[request.requestID] = owned
         let cancelledBeforeStart = cancelledRequests.remove(request.requestID) != nil
         lock.unlock()
         defer {
@@ -159,27 +255,33 @@ final class WorkerProcessClient: @unchecked Sendable {
             cancelledRequests.remove(request.requestID)
             lock.unlock()
         }
-        if cancelledBeforeStart { Self.terminateOwned(process) }
+        if cancelledBeforeStart { owned.terminate() }
 
         let timedOut = AtomicFlag()
         let exceededLimit = AtomicFlag()
         let stdoutBuffer = LockedData()
         let stdoutFailure = LockedFailure()
         let stderrSize = LockedCounter()
+        let stopSignal = PipeStopSignal()
         let readGroup = DispatchGroup()
+        let stdoutHandle = output.fileHandleForReading
+        let stderrHandle = errors.fileHandleForReading
         readGroup.enter()
         DispatchQueue.global(qos: .utility).async {
             defer { readGroup.leave() }
             Self.consumeStdout(
-                output.fileHandleForReading, maxBytes: self.maxOutputBytes, maxLineBytes: self.maxLineBytes,
-                output: stdoutBuffer, overflow: exceededLimit, failure: stdoutFailure, process: process,
-                requestID: request.requestID, onCredentialUpdate: onCredentialUpdate
+                stdoutHandle, stopSignal: stopSignal, maxBytes: self.maxOutputBytes, maxLineBytes: self.maxLineBytes,
+                output: stdoutBuffer, overflow: exceededLimit, failure: stdoutFailure, process: owned,
+                requestID: request.requestID, onProgress: onProgress, onCredentialUpdate: onCredentialUpdate
             )
         }
         readGroup.enter()
         DispatchQueue.global(qos: .utility).async {
             defer { readGroup.leave() }
-            Self.consume(errors.fileHandleForReading, maxBytes: self.maxOutputBytes, output: nil, total: stderrSize, overflow: exceededLimit, process: process)
+            Self.consume(
+                stderrHandle, stopSignal: stopSignal, maxBytes: self.maxOutputBytes,
+                output: nil, total: stderrSize, overflow: exceededLimit, process: owned
+            )
         }
 
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
@@ -187,21 +289,35 @@ final class WorkerProcessClient: @unchecked Sendable {
         let timeoutMS = max(1, components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
         timer.schedule(deadline: .now() + .milliseconds(Int(timeoutMS)))
         timer.setEventHandler {
-            if process.isRunning {
+            if owned.isRunning {
                 timedOut.set()
-                Self.terminateOwned(process)
+                owned.terminate()
             }
         }
         timer.resume()
         defer { timer.cancel() }
 
-        if cancelledBeforeStart {
-            Self.terminateOwned(process)
+        var inputClosed = false
+        func closeInputOnce() {
+            guard !inputClosed else { return }
+            inputClosed = true
             try? input.fileHandleForWriting.close()
+        }
+
+        func drainReaders(timeout: DispatchTimeInterval) -> Bool {
+            if readGroup.wait(timeout: .now() + timeout) == .success {
+                return true
+            }
+            stopSignal.trigger()
+            return readGroup.wait(timeout: .now() + .seconds(1)) == .success
+        }
+
+        if cancelledBeforeStart {
+            owned.terminate()
+            closeInputOnce()
             process.waitUntilExit()
-            guard readGroup.wait(timeout: .now() + 3) == .success else {
-                try? output.fileHandleForReading.close()
-                try? errors.fileHandleForReading.close()
+            owned.markExited()
+            guard drainReaders(timeout: .seconds(3)) else {
                 throw WorkerTransportError.cancelled
             }
             if let failure = stdoutFailure.value { throw failure }
@@ -211,20 +327,18 @@ final class WorkerProcessClient: @unchecked Sendable {
         do {
             let data = try request.encodedLine()
             try input.fileHandleForWriting.write(contentsOf: data)
-            try input.fileHandleForWriting.close()
+            closeInputOnce()
         } catch {
-            Self.terminateOwned(process)
-            try? input.fileHandleForWriting.close()
-            if readGroup.wait(timeout: .now() + 3) == .timedOut {
-                try? output.fileHandleForReading.close()
-                try? errors.fileHandleForReading.close()
-            }
+            owned.terminate()
+            closeInputOnce()
+            process.waitUntilExit()
+            owned.markExited()
+            _ = drainReaders(timeout: .seconds(3))
             throw WorkerTransportError.launchFailed
         }
         process.waitUntilExit()
-        guard readGroup.wait(timeout: .now() + 3) == .success else {
-            try? output.fileHandleForReading.close()
-            try? errors.fileHandleForReading.close()
+        owned.markExited()
+        guard drainReaders(timeout: .seconds(3)) else {
             throw WorkerTransportError.timeout
         }
         lock.lock()
@@ -244,62 +358,100 @@ final class WorkerProcessClient: @unchecked Sendable {
         let process = activeProcesses[requestID]
         cancelledRequests.insert(requestID)
         lock.unlock()
-        if let process { Self.terminateOwned(process) }
+        process?.terminate()
     }
 
-    private static func terminateOwned(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-            if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+    private static func readChunk(from fd: Int32, stopSignal: PipeStopSignal, buffer: inout [UInt8]) -> Int {
+        while !stopSignal.isTriggered {
+            var readCount = 1
+            var fds = [
+                pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0),
+                pollfd(fd: stopSignal.readFD, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
+            ]
+            let timeoutMS: Int32
+            if stopSignal.readFD >= 0 {
+                readCount = 2
+                timeoutMS = -1
+            } else {
+                timeoutMS = 100
+            }
+            let ready = Darwin.poll(&fds, nfds_t(readCount), timeoutMS)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return -1
+            }
+            if ready == 0 { continue }
+            if stopSignal.isTriggered { return 0 }
+            if readCount == 2 && (fds[1].revents & Int16(POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0 {
+                return 0
+            }
+            if (fds[0].revents & Int16(POLLNVAL)) != 0 {
+                return -1
+            }
+            if (fds[0].revents & Int16(POLLIN | POLLHUP | POLLERR)) != 0 {
+                let count = Darwin.read(fd, &buffer, buffer.count)
+                if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                return count
+            }
         }
+        return 0
     }
 
     private static func consume(
         _ handle: FileHandle,
+        stopSignal: PipeStopSignal,
         maxBytes: Int,
         output: LockedData?,
         total: LockedCounter?,
         overflow: AtomicFlag,
-        process: Process
+        process: OwnedProcess
     ) {
+        defer { try? handle.close() }
+        let fd = handle.fileDescriptor
+        var buffer = [UInt8](repeating: 0, count: 8192)
         while true {
-            let chunk = handle.readData(ofLength: 8192)
-            if chunk.isEmpty { break }
+            let count = readChunk(from: fd, stopSignal: stopSignal, buffer: &buffer)
+            if count <= 0 { break }
+            let chunk = Data(buffer[0..<count])
             if let output {
                 if !output.append(chunk, limit: maxBytes) {
                     overflow.set()
-                    terminateOwned(process)
+                    process.terminate()
                     break
                 }
             } else if let total, !total.add(chunk.count, limit: maxBytes) {
                 overflow.set()
-                terminateOwned(process)
+                process.terminate()
                 break
             }
         }
-        try? handle.close()
     }
 
     private static func consumeStdout(
         _ handle: FileHandle,
+        stopSignal: PipeStopSignal,
         maxBytes: Int,
         maxLineBytes: Int,
         output: LockedData,
         overflow: AtomicFlag,
         failure: LockedFailure,
-        process: Process,
+        process: OwnedProcess,
         requestID: String,
+        onProgress: @escaping @Sendable (String) -> Void,
         onCredentialUpdate: @escaping @Sendable (Data) throws -> Void
     ) {
+        defer { try? handle.close() }
+        let fd = handle.fileDescriptor
+        var buffer = [UInt8](repeating: 0, count: 8192)
         var remainder = Data()
         var terminalSeen = false
         while true {
-            let chunk = handle.readData(ofLength: 8192)
-            if chunk.isEmpty { break }
+            let count = readChunk(from: fd, stopSignal: stopSignal, buffer: &buffer)
+            if count <= 0 { break }
+            let chunk = Data(buffer[0..<count])
             guard output.append(chunk, limit: maxBytes) else {
                 overflow.set()
-                terminateOwned(process)
+                process.terminate()
                 break
             }
             remainder.append(chunk)
@@ -311,26 +463,29 @@ final class WorkerProcessClient: @unchecked Sendable {
                     let event = try decodeEvent(line, requestID: requestID)
                     guard !terminalSeen else { throw WorkerTransportError.malformedOutput }
                     if event.name == "result" || event.name == "error" { terminalSeen = true }
+                    if event.name == "progress",
+                       let obj = try? JSONSerialization.jsonObject(with: event.payload) as? [String: Any],
+                       let stage = obj["stage"] as? String {
+                        onProgress(stage)
+                    }
                     if event.name == "credential_update" {
                         try onCredentialUpdate(event.payload)
                     }
                 } catch {
                     failure.set(error)
-                    terminateOwned(process)
-                    try? handle.close()
+                    process.terminate()
                     return
                 }
             }
             if remainder.count > maxLineBytes {
                 failure.set(WorkerTransportError.outputLimit)
-                terminateOwned(process)
+                process.terminate()
                 break
             }
         }
-        if !remainder.isEmpty, failure.value == nil {
+        if !stopSignal.isTriggered, !remainder.isEmpty, failure.value == nil {
             failure.set(WorkerTransportError.malformedOutput)
         }
-        try? handle.close()
     }
 
     private static func decodeEvent(_ line: Data, requestID: String) throws -> WorkerEvent {
@@ -434,9 +589,15 @@ final class WorkerProcessClient: @unchecked Sendable {
         let workingDirectory: URL
     }
 
-    private static func workerLaunch(configuredWorkingDirectory: URL?) -> WorkerLaunch? {
+    private static func workerLaunch(
+        configuredWorkingDirectory: URL?,
+        entrypointModule: String,
+        bundledArguments: [String]
+    ) -> WorkerLaunch? {
+        let isAppleWorker = entrypointModule == "worker.apple_main"
         #if DEBUG
-        if let path = ProcessInfo.processInfo.environment["TAGTRAIL_WORKER_PATH"], !path.isEmpty {
+        let envKey = isAppleWorker ? "TAGTRAIL_APPLE_WORKER_PATH" : "TAGTRAIL_WORKER_PATH"
+        if let path = ProcessInfo.processInfo.environment[envKey], !path.isEmpty {
             let url = URL(fileURLWithPath: path)
             if FileManager.default.isExecutableFile(atPath: url.path) {
                 return WorkerLaunch(
@@ -445,14 +606,24 @@ final class WorkerProcessClient: @unchecked Sendable {
                 )
             }
         }
+        if isAppleWorker,
+           let path = ProcessInfo.processInfo.environment["TAGTRAIL_WORKER_PATH"], !path.isEmpty {
+            let url = URL(fileURLWithPath: path)
+            if FileManager.default.isExecutableFile(atPath: url.path) {
+                return WorkerLaunch(
+                    executableURL: url, arguments: bundledArguments,
+                    workingDirectory: configuredWorkingDirectory ?? defaultSupportDirectory()
+                )
+            }
+        }
 
-        if let root = developmentProjectRoot() {
-            let pythonCandidates = [
-                root.appendingPathComponent(".venv/bin/python"),
-                root.appendingPathComponent("worker/.venv/bin/python")
-            ]
+        if let root = developmentProjectRoot(entryFile: isAppleWorker ? "worker/apple_main.py" : "worker/__main__.py") {
+            let pythonCandidates = isAppleWorker
+                ? [root.appendingPathComponent("worker/.venv/bin/python"), root.appendingPathComponent(".venv/bin/python")]
+                : [root.appendingPathComponent(".venv/bin/python"), root.appendingPathComponent("worker/.venv/bin/python")]
             if let python = pythonCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
-                return WorkerLaunch(executableURL: python, arguments: ["-m", "worker"], workingDirectory: root)
+                let moduleArg = entrypointModule == "worker.entrypoint" ? "worker" : entrypointModule
+                return WorkerLaunch(executableURL: python, arguments: ["-m", moduleArg], workingDirectory: root)
             }
         }
         #endif
@@ -468,12 +639,12 @@ final class WorkerProcessClient: @unchecked Sendable {
             return nil
         }
         return WorkerLaunch(
-            executableURL: executable, arguments: [],
+            executableURL: executable, arguments: bundledArguments,
             workingDirectory: configuredWorkingDirectory ?? defaultSupportDirectory()
         )
     }
 
-    private static func developmentProjectRoot() -> URL? {
+    private static func developmentProjectRoot(entryFile: String = "worker/__main__.py") -> URL? {
         let fileManager = FileManager.default
         var candidates: [URL] = []
         if let root = ProcessInfo.processInfo.environment["TAGTRAIL_PROJECT_ROOT"], !root.isEmpty {
@@ -484,7 +655,7 @@ final class WorkerProcessClient: @unchecked Sendable {
         for candidate in candidates {
             var directory = candidate.standardizedFileURL
             for _ in 0..<8 {
-                let workerEntry = directory.appendingPathComponent("worker/__main__.py")
+                let workerEntry = directory.appendingPathComponent(entryFile)
                 if fileManager.fileExists(atPath: workerEntry.path) { return directory }
                 let parent = directory.deletingLastPathComponent()
                 if parent.path == directory.path { break }
@@ -497,6 +668,111 @@ final class WorkerProcessClient: @unchecked Sendable {
     private static func defaultSupportDirectory() -> URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/TagTrail", isDirectory: true)
+    }
+}
+
+private final class OwnedProcess: @unchecked Sendable {
+    private let process: Process
+    private let lock = NSLock()
+    private var exited = false
+    private var terminationRequested = false
+    private var killScheduled = false
+
+    init(_ process: Process) {
+        self.process = process
+        process.terminationHandler = { [weak self] _ in
+            self?.markExited()
+        }
+    }
+
+    var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !exited && process.isRunning
+    }
+
+    func markExited() {
+        lock.lock()
+        exited = true
+        lock.unlock()
+    }
+
+    func terminate() {
+        let shouldKillLater: Bool
+        lock.lock()
+        guard !exited, process.isRunning else {
+            exited = true
+            lock.unlock()
+            return
+        }
+        if !terminationRequested {
+            terminationRequested = true
+            process.terminate()
+        }
+        shouldKillLater = !killScheduled
+        if shouldKillLater { killScheduled = true }
+        lock.unlock()
+        guard shouldKillLater else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard !self.exited, self.process.isRunning else {
+                self.exited = true
+                return
+            }
+            let pid = self.process.processIdentifier
+            guard pid > 0 else { return }
+            _ = Darwin.kill(pid, SIGKILL)
+        }
+    }
+}
+
+private final class PipeStopSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var triggered = false
+    let readFD: Int32
+    private var writeFD: Int32
+
+    init() {
+        var fds: [Int32] = [-1, -1]
+        if Darwin.pipe(&fds) == 0 {
+            readFD = fds[0]
+            writeFD = fds[1]
+            let flags = fcntl(writeFD, F_GETFL)
+            if flags >= 0 { _ = fcntl(writeFD, F_SETFL, flags | O_NONBLOCK) }
+        } else {
+            readFD = -1
+            writeFD = -1
+        }
+    }
+
+    var isTriggered: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return triggered
+    }
+
+    func trigger() {
+        lock.lock()
+        if triggered {
+            lock.unlock()
+            return
+        }
+        triggered = true
+        let fd = writeFD
+        writeFD = -1
+        lock.unlock()
+        if fd >= 0 {
+            var byte: UInt8 = 1
+            _ = Darwin.write(fd, &byte, 1)
+            _ = Darwin.close(fd)
+        }
+    }
+
+    deinit {
+        if writeFD >= 0 { _ = Darwin.close(writeFD) }
+        if readFD >= 0 { _ = Darwin.close(readFD) }
     }
 }
 

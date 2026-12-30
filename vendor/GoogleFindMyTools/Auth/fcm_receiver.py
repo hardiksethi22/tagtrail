@@ -1,10 +1,13 @@
 import asyncio
 import base64
 import binascii
+import logging
 import threading
 
 from Auth.firebase_messaging import FcmRegisterConfig, FcmPushClient
 from Auth.token_cache import set_cached_value, get_cached_value
+
+_logger = logging.getLogger(__name__)
 
 class FcmReceiver:
 
@@ -76,13 +79,35 @@ class FcmReceiver:
     def _on_notification(self, obj, notification, data_message):
 
         # Check if the payload is present
-        if 'data' in obj and 'com.google.android.apps.adm.FCM_PAYLOAD' in obj['data']:
-
-            # Decode the base64 string
-            base64_string = obj['data']['com.google.android.apps.adm.FCM_PAYLOAD']
-            decoded_bytes = base64.b64decode(base64_string)
-
-            # print("[FCMReceiver] Decoded FMDN Message:", decoded_bytes.hex())
+        if (
+            isinstance(obj, dict)
+            and isinstance(obj.get('data'), dict)
+            and 'com.google.android.apps.adm.FCM_PAYLOAD' in obj['data']
+        ):
+            raw_payload = obj['data']['com.google.android.apps.adm.FCM_PAYLOAD']
+            if not isinstance(raw_payload, str):
+                _logger.warning("[FCMReceiver] Non-string FCM payload ignored.")
+                return
+            # Decode the base64 string (tolerate unpadded standard or urlsafe base64)
+            base64_string = raw_payload.strip()
+            if not base64_string:
+                _logger.warning("[FCMReceiver] Empty FCM payload ignored.")
+                return
+            padded = base64_string + "=" * (-len(base64_string) % 4)
+            uses_urlsafe = "-" in padded or "_" in padded
+            uses_standard = "+" in padded or "/" in padded
+            if uses_urlsafe and uses_standard:
+                _logger.warning("[FCMReceiver] Mixed base64 alphabet payload ignored.")
+                return
+            normalized = padded.replace("-", "+").replace("_", "/") if uses_urlsafe else padded
+            try:
+                decoded_bytes = base64.b64decode(normalized, validate=True)
+            except (binascii.Error, ValueError):
+                _logger.warning("[FCMReceiver] Invalid base64 FCM payload ignored.")
+                return
+            if not decoded_bytes:
+                _logger.warning("[FCMReceiver] Empty decoded FCM payload ignored.")
+                return
 
             # Convert to hex string
             hex_string = binascii.hexlify(decoded_bytes).decode('utf-8')
@@ -90,7 +115,7 @@ class FcmReceiver:
             for callback in self.location_update_callbacks:
                 callback(hex_string)
         else:
-            print("[FCMReceiver] Payload not found in the notification.")
+            _logger.debug("[FCMReceiver] Payload not found in the notification.")
 
 
     def _on_credentials_updated(self, creds):
@@ -98,18 +123,23 @@ class FcmReceiver:
 
         # Also store to disk
         set_cached_value('fcm_credentials', self.credentials)
-        print("[FCMReceiver] Credentials updated.")
+        _logger.debug("[FCMReceiver] Credentials updated.")
 
 
-    async def _register_for_fcm(self):
+    async def _register_for_fcm(self, max_attempts=None):
         fcm_token = None
+        attempts = 0
+        limit = max_attempts if max_attempts is not None else getattr(self, "_max_register_attempts", None)
 
         # Register or check in with FCM and get the FCM token
         while fcm_token is None:
+            attempts += 1
             try:
                 fcm_token = await self.pc.checkin_or_register()
-            except Exception as e:
+            except Exception:
                 await self.pc.stop()
+                if limit is not None and attempts >= limit:
+                    raise
                 print("[FCMReceiver] Failed to register with FCM. Retrying...")
                 await asyncio.sleep(5)
 

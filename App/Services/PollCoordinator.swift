@@ -20,7 +20,8 @@ actor PollCoordinator {
         device: TrackerDevice,
         provider: any TrackerProvider,
         database: Database,
-        manual: Bool
+        manual: Bool,
+        onStage: (@Sendable (String) -> Void)? = nil
     ) async throws -> PollOutcome {
         guard !running else { throw ProviderFailure.rateLimited(until: Date(timeIntervalSince1970: Double(nextAccountRequestMS) / 1000)) }
         guard !suspended else { throw CancellationError() }
@@ -38,7 +39,8 @@ actor PollCoordinator {
         try Task.checkCancellation()
         let report: ProviderPollResult
         do {
-            report = try await provider.poll(device: device)
+            report = try await provider.poll(device: device, onStage: onStage)
+            try Task.checkCancellation()
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -85,7 +87,17 @@ actor PollCoordinator {
         if let saved = try await database.setting(key: "account.not_before_ms"),
            let timestamp = Int64(saved) {
             nextAccountRequestMS = timestamp
+        } else {
+            nextAccountRequestMS = 0
         }
+    }
+
+    func reset() {
+        nextAccountRequestMS = 0
+        pausedForAuthentication = false
+        pausedDevices.removeAll()
+        retryCount.removeAll()
+        suspended = false
     }
 
     func remainingCooldownMS() -> Int64 {

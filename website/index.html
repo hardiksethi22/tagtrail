@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TagTrail — Private Breadcrumb History for Google Find Hub on macOS</title>
-  <meta name="description" content="A native macOS desktop app that records available sightings from authorized Google Find Hub trackers to local SQLite and macOS Keychain.">
+  <meta name="color-scheme" content="light dark">
+  <title>TagTrail — Local-First Google Find Hub Trails for macOS &amp; Android</title>
+  <meta name="description" content="Open-source macOS and Android apps that record authorized Google Find Hub tracker trails locally with zero hosted backend, encrypted credential storage, sound relay, and movement alerts.">
   <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -12,12 +13,13 @@
   <header class="site-header">
     <div class="container header-inner">
       <a href="#" class="brand">
-        <img src="assets/icon.png" alt="" width="32" height="32" class="brand-icon">
+        <img src="assets/icon.png" alt="" width="28" height="28" class="brand-icon">
         <span>TagTrail</span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#workspace">Workspace</a>
-        <a href="#privacy">Privacy &amp; Architecture</a>
+        <a href="#workspace">Demo</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#security">Security</a>
         <a href="#install">Install</a>
         <a href="https://github.com/hardiksethi22/tagtrail" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" class="btn btn-sm btn-primary" data-download-dmg>
@@ -30,96 +32,146 @@
   <main>
     <section class="hero">
       <div class="container hero-inner">
-        <div class="hero-copy">
-          <h1>Private breadcrumb history for your Find Hub trackers.</h1>
-          <p class="hero-lead">
-            TagTrail is a native macOS desktop app that polls available sightings from your authorized Google Find Hub trackers and stores them locally in SQLite—keeping credentials inside macOS Keychain.
-          </p>
-          <div class="hero-actions">
-            <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" class="btn btn-primary" data-download-dmg>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M8 2v8m0 0L4.75 6.75M8 10l3.25-3.25M3 13.5h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span data-download-label>Download for macOS</span>
-            </a>
-            <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" class="btn btn-secondary" data-download-zip>
-              <span>Download .zip</span>
-            </a>
-            <a href="https://github.com/hardiksethi22/tagtrail" class="btn btn-ghost" target="_blank" rel="noopener">
-              Source on GitHub
-            </a>
-          </div>
-          <p class="hero-meta" data-release-meta>
-            macOS 14+ (Apple Silicon) · Ad-hoc signed · Open source (GPLv3 upstream)
-          </p>
+        <h1>Calm, local-first trails for your Google Find Hub trackers.</h1>
+        <p class="hero-lead">
+          Native macOS and Android apps that record sighting history, ring trackers through the Find Hub relay, and flag unexpected movement — with zero hosted backend and encrypted on-device storage.
+        </p>
+
+        <div class="hero-actions">
+          <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" class="btn btn-primary" data-download-dmg>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.25v7.5m0 0L4.75 6.5M8 9.75l3.25-3.25M3 13.25h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span data-download-label>Download for macOS</span>
+          </a>
+          <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" class="btn btn-secondary" data-download-apk>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="4" y="2" width="8" height="12" rx="1.6" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M6.75 11.75h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <span data-apk-label>Download Android APK</span>
+          </a>
+          <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" class="btn btn-ghost" data-download-zip>
+            <span>macOS .zip</span>
+          </a>
         </div>
+
+        <div class="command-bar" aria-label="Homebrew installation command">
+          <code class="command-text" id="brew-command">brew tap hardiksethi22/tagtrail https://github.com/hardiksethi22/tagtrail &amp;&amp; brew install --cask tagtrail</code>
+          <button type="button" class="copy-btn" data-copy-target="brew-command" aria-label="Copy Homebrew install command">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+            <span data-copy-label>Copy</span>
+          </button>
+          <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+        </div>
+
+        <p class="hero-meta" data-release-meta>
+          v0.3.0 · macOS 14+ (Apple Silicon) · Android 8.0+ (API 26) · GPLv3 · Ad-hoc signed
+        </p>
       </div>
     </section>
 
-    <section id="workspace" class="showcase-section">
+    <section id="workspace" class="showcase-section" aria-labelledby="workspace-heading">
       <div class="container">
+        <div class="section-header-inline">
+          <h2 id="workspace-heading">Interactive workspace preview</h2>
+          <p>Runs locally in your browser using synthetic sample sightings — no Google account or backend required.</p>
+        </div>
+
         <div class="window-frame" role="region" aria-label="Interactive TagTrail workspace preview using synthetic demo data">
           <div class="window-titlebar">
-            <div class="traffic-lights" aria-hidden="true">
-              <span class="tl tl-close"></span>
-              <span class="tl tl-min"></span>
-              <span class="tl tl-zoom"></span>
+            <div class="titlebar-left">
+              <div class="traffic-lights" aria-hidden="true">
+                <span class="tl"></span>
+                <span class="tl"></span>
+                <span class="tl"></span>
+              </div>
+              <div class="window-title">
+                <strong data-preview-device>Demo Keyring</strong>
+                <span class="tabular" data-preview-subtitle>3 groups in 24h</span>
+              </div>
             </div>
-            <div class="window-title">
-              <strong data-preview-device>Demo Keyring</strong>
-              <span data-preview-subtitle>3 sightings in 24h</span>
-            </div>
+
             <div class="window-toolbar">
-              <span class="demo-pill">SYNTHETIC DEMO DATA</span>
+              <button type="button" class="tool-btn tool-btn-accent" data-play-sound aria-pressed="false">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" data-sound-icon>
+                  <path d="M3 6.25h2.4L8.75 3.5v9L5.4 9.75H3V6.25Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                  <path d="M11 5.75a3.2 3.2 0 0 1 0 4.5M12.9 4a5.7 5.7 0 0 1 0 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <span data-sound-label>Play Sound</span>
+              </button>
+              <button type="button" class="tool-btn" data-simulate-alert>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 2.25a4 4 0 0 0-4 4v2.6L2.75 11h10.5L12 8.85v-2.6a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                  <path d="M6.5 11.25a1.5 1.5 0 0 0 3 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <span>Simulate Movement Alert</span>
+              </button>
+              <span class="demo-pill">SYNTHETIC DEMO</span>
             </div>
           </div>
 
           <div class="window-body">
-            <aside class="pane-sidebar">
+            <aside class="pane-sidebar" aria-label="Demo trackers">
               <div class="sidebar-label">Trackers</div>
               <button type="button" class="tracker-item is-active" data-tracker="keyring">
-                <span class="tracker-dot is-on"></span>
+                <span class="tracker-dot is-on" aria-hidden="true"></span>
                 <span class="tracker-meta">
                   <span class="tracker-name">Demo Keyring</span>
-                  <span class="tracker-sub">Seen 11m ago</span>
+                  <span class="tracker-sub tabular">Seen 11m ago</span>
                 </span>
               </button>
               <button type="button" class="tracker-item" data-tracker="backpack">
-                <span class="tracker-dot"></span>
+                <span class="tracker-dot" aria-hidden="true"></span>
                 <span class="tracker-meta">
                   <span class="tracker-name">Demo Backpack</span>
-                  <span class="tracker-sub">Seen 34m ago</span>
+                  <span class="tracker-sub tabular">Seen 34m ago</span>
                 </span>
               </button>
 
               <div class="sidebar-footer">
                 <div class="status-line">
-                  <span class="status-dot"></span>
-                  <span>Ready · Local SQLite</span>
+                  <span class="status-dot" aria-hidden="true" data-status-dot></span>
+                  <span data-status-text>Ready · Local SQLite</span>
                 </div>
-                <div class="cooldown-note">60s account pacing · 15m schedule</div>
+                <div class="cooldown-note tabular">60s pacing · 15m schedule</div>
               </div>
             </aside>
 
             <div class="pane-map">
               <div class="map-grid" aria-hidden="true"></div>
-              <svg class="trail-svg" viewBox="0 0 560 360" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-                <defs>
-                  <linearGradient id="trailGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stop-color="#22d3c5"/>
-                    <stop offset="100%" stop-color="#556bf5"/>
-                  </linearGradient>
-                </defs>
+              <svg class="trail-svg" viewBox="0 0 560 360" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Synthetic tracker trail map">
                 <g data-svg-trail></g>
               </svg>
+
+              <div class="alert-toast" role="status" aria-live="polite" hidden data-alert-toast>
+                <div class="alert-toast-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 2.25a4 4 0 0 0-4 4v2.6L2.75 11h10.5L12 8.85v-2.6a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                    <path d="M6.5 11.25a1.5 1.5 0 0 0 3 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div class="alert-toast-body">
+                  <strong data-alert-title>Movement detected</strong>
+                  <span data-alert-detail></span>
+                </div>
+                <div class="alert-toast-actions">
+                  <button type="button" class="toast-link" data-alert-view>Inspect</button>
+                  <button type="button" class="toast-dismiss" data-alert-dismiss aria-label="Dismiss notification">Dismiss</button>
+                </div>
+              </div>
+
               <div class="map-legend">
-                <span><i class="dot-latest"></i>Latest</span>
-                <span><i class="dot-hist"></i>Historical</span>
-                <span><i class="ring-acc"></i>Accuracy radius</span>
+                <span><i class="dot-latest" aria-hidden="true"></i>Latest</span>
+                <span><i class="dot-hist" aria-hidden="true"></i>Historical</span>
+                <span><i class="ring-acc" aria-hidden="true"></i>Accuracy radius</span>
               </div>
             </div>
 
-            <aside class="pane-inspector">
+            <aside class="pane-inspector" aria-label="Sighting timeline and details">
               <div class="filter-bar">
                 <div class="segmented" role="group" aria-label="Time window">
                   <button type="button" data-window="1h">1h</button>
@@ -127,7 +179,7 @@
                   <button type="button" data-window="7d">7d</button>
                   <button type="button" data-window="All">All</button>
                 </div>
-                <button type="button" class="mode-toggle" data-toggle-raw>Grouped</button>
+                <button type="button" class="mode-toggle" data-toggle-raw aria-pressed="false">Grouped</button>
               </div>
 
               <div class="feed-list" data-feed-list></div>
@@ -139,74 +191,160 @@
       </div>
     </section>
 
-    <section id="privacy" class="specs-section">
-      <div class="container specs-grid">
-        <div class="specs-intro">
-          <h2>Built for evidence integrity, not guesswork.</h2>
-          <p>
-            TagTrail separates verified sightings from derived annotations. Every unique report stays intact in your local SQLite database (<code>0600</code>), while map trails and groupings never alter raw data or invent missing timestamps.
-          </p>
+    <section id="architecture" class="arch-section" aria-labelledby="arch-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="arch-heading">Dual-platform local-first architecture</h2>
+          <p>Both apps talk directly to Google Find Hub endpoints with zero TagTrail server in the middle. Raw sightings stay separate from derived groupings, labels, and geocode cache entries.</p>
+        </div>
+
+        <div class="arch-diagrams" role="region" aria-label="TagTrail macOS and Android data flow diagram">
+          <div class="arch-lane">
+            <div class="arch-lane-label">macOS desktop (arm64)</div>
+            <div class="arch-flow">
+              <div class="arch-node">
+                <strong>macOS SwiftUI App</strong>
+                <span>AppKit · MapKit · SQLite</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node">
+                <strong>Encrypted Local Store</strong>
+                <span class="tabular">0600 · AES-256-GCM</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node">
+                <strong>Private stdin NDJSON pipe</strong>
+                <span>No argv, env, or ports</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node arch-node-accent">
+                <strong>Python Worker (GPLv3)</strong>
+                <span>GoogleFindMyTools</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="arch-lane">
+            <div class="arch-lane-label">Android mobile (API 26+)</div>
+            <div class="arch-flow">
+              <div class="arch-node">
+                <strong>Android Compose App</strong>
+                <span>Material 3 · MapLibre · Room</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node">
+                <strong>Android Keystore</strong>
+                <span class="tabular">0600 · AES-256-GCM</span>
+              </div>
+              <svg class="arch-arrow" width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+                <path d="M2 8h19m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="arch-node arch-node-accent">
+                <strong>Pure Kotlin FindHub Client</strong>
+                <span>MCS v41 · WebPush · E2EE</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <dl class="specs-list">
           <div class="spec-row">
-            <dt>Credential boundary</dt>
-            <dd>OAuth/AAS tokens, FCM registration keys, and E2EE keys live in macOS Keychain—never SQLite, command arguments, or logs. The Python worker receives them exclusively over private stdin pipes.</dd>
+            <dt>Evidence-preserving timeline &amp; CSV export</dt>
+            <dd>Missing provider timestamps stay unknown instead of fabricated. Display grouping never alters raw SQLite rows; CSV export streams unique observations with ISO-8601 UTC timestamps and spreadsheet formula sanitization.</dd>
           </div>
           <div class="spec-row">
-            <dt>Honest timestamps &amp; semantic reports</dt>
-            <dd>Missing provider timestamps stay marked as unknown and fall back visibly to ingestion time. Semantic reports never get fabricated GPS coordinates; optional user place mappings stay separate.</dd>
+            <dt>Play / Stop Sound cloud relay</dt>
+            <dd>Sends start/stop sound commands through the Find Hub relay for supported trackers. macOS does not emit direct Bluetooth LE ringing packets; the tracker must be reachable via Google's network.</dd>
           </div>
           <div class="spec-row">
-            <dt>Raw CSV export</dt>
-            <dd>Timeline simplification only affects display. Exporting CSV streams raw unique observations from SQLite with ISO-8601 UTC timestamps and spreadsheet formula sanitization.</dd>
+            <dt>Movement Alerts &amp; calm pacing</dt>
+            <dd>Movement detection compares incoming coordinates against the last known state and delivers local notifications with cooldown pacing so repeated reports at rest stay quiet.</dd>
           </div>
           <div class="spec-row">
-            <dt>Opt-in reverse geocoding</dt>
-            <dd>Disabled by default. When enabled, coordinates are resolved via Apple's geocoder and cached locally by rounded grid + locale so repeat lookups stay offline.</dd>
+            <dt>Cross-platform golden-vector tests</dt>
+            <dd>CI verifies Swift Core &amp; AppService tests, Python worker tests, Android JVM unit tests (with E2EE golden vectors matching the Python implementation), Homebrew cask updates, and website script checks.</dd>
           </div>
         </dl>
       </div>
     </section>
 
-    <section id="install" class="install-section">
+    <section id="security" class="specs-section" aria-labelledby="security-heading">
+      <div class="container specs-grid">
+        <div class="specs-intro">
+          <h2 id="security-heading">Honest security &amp; scope</h2>
+          <p>
+            No dark patterns, no telemetry server, and no overstated claims about what local-first software can or cannot protect.
+          </p>
+        </div>
+
+        <dl class="specs-list">
+          <div class="spec-row">
+            <dt>Encrypted local store — no macOS Keychain prompts</dt>
+            <dd>Ad-hoc signed macOS rebuilds break Keychain ACL continuity and trigger repeated password prompts. TagTrail stores credentials in a local AES-256-GCM encrypted file with <code>0600</code> permissions — eliminating Keychain prompts while protecting against other local users and casual plaintext inspection. Full-disk encryption relies on FileVault; Android seals its credential bundle with Android Keystore.</dd>
+          </div>
+          <div class="spec-row">
+            <dt>Real-browser Google Sign-In (passkeys supported)</dt>
+            <dd>On macOS, signing in launches your installed Chromium-family browser (Chrome, Brave, Edge, Chromium, or Chrome Canary) via loopback DevTools (CDP) with an isolated <code>0700</code> profile — no ChromeDriver download, no WebDriver flags, and native passkeys and Touch ID. ChromeDriver, <code>secrets.json</code> import, and an in-app window (password/2FA only) remain available as fallbacks; Android recommends importing <code>secrets.json</code> from macOS for passkey accounts.</dd>
+          </div>
+          <div class="spec-row">
+            <dt>No hosted backend (why there is no web app)</dt>
+            <dd>Google Find Hub push delivery runs over raw TCP MCS (<code>mtalk.google.com:5228</code>) and non-CORS endpoints that browsers cannot reach directly. Running a hosted web app would require passing your account tokens and decryption keys through a third-party server — defeating the local-first privacy model.</dd>
+          </div>
+          <div class="spec-row">
+            <dt>GPLv3 upstream &amp; opt-in geocoding</dt>
+            <dd>The bundled macOS Python worker includes a pinned checkout of <a href="https://github.com/leonboe1/GoogleFindMyTools" target="_blank" rel="noopener">GoogleFindMyTools</a> under GNU GPLv3; TagTrail's repository root carries the full GPLv3 <code>LICENSE</code>. Reverse geocoding is off by default and only contacts Apple's geocoder when you explicitly enable it.</dd>
+          </div>
+          <div class="spec-row">
+            <dt>Ad-hoc signing &amp; experimental hardware status</dt>
+            <dd>Public macOS artifacts are ad-hoc signed without an Apple Developer ID, and unofficial Find Hub protocols can change without notice. Automated tests cover protocol, crypto, persistence, and packaged startup; live physical tracker verification remains dependent on your own authorized Google account and hardware.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="install" class="install-section" aria-labelledby="install-heading">
       <div class="container">
-        <h2>Install on macOS</h2>
+        <h2 id="install-heading">Install TagTrail</h2>
         <p class="install-note">
-          Releases target <strong>Apple Silicon (arm64)</strong> running macOS 14 Sonoma or newer and are ad-hoc signed without an Apple Developer ID. Intel Macs can build from source.
+          macOS releases target <strong>Apple Silicon (arm64)</strong> on macOS 14 Sonoma or newer. Android releases target Android 8.0 (API 26) or newer. Verify downloads against <code>SHA256SUMS.txt</code> attached to each GitHub Release.
         </p>
 
         <ol class="install-steps">
           <li>
-            <h3>Download &amp; move to Applications</h3>
-            <p>Open the latest <code data-dmg-filename>TagTrail-0.2.0-macos-arm64.dmg</code> (or unzip the <code>.zip</code> archive) and drag <strong>TagTrail.app</strong> into <code>/Applications</code>.</p>
+            <h3>macOS via Homebrew Cask</h3>
+            <p>Install from this repository's cask and let Homebrew manage updates in <code>/Applications</code>:</p>
+            <pre><code>brew tap hardiksethi22/tagtrail https://github.com/hardiksethi22/tagtrail
+brew install --cask tagtrail</code></pre>
           </li>
           <li>
-            <h3>Allow the ad-hoc signed app</h3>
-            <p>On first launch macOS Gatekeeper flags unsigned downloads. Right-click <strong>TagTrail.app</strong> and choose <strong>Open</strong> (or allow it in <strong>System Settings → Privacy &amp; Security</strong>), or clear quarantine from Terminal:</p>
-            <pre><code>xattr -dr com.apple.quarantine /Applications/TagTrail.app</code></pre>
+            <h3>macOS direct DMG / ZIP</h3>
+            <p>Open <code data-dmg-filename>TagTrail-0.3.0-macos-arm64.dmg</code> (or unzip the <code>.zip</code> archive), drag <strong>TagTrail.app</strong> to <code>/Applications</code>, then allow the ad-hoc signed build on first launch by right-clicking → <strong>Open</strong> or clearing quarantine:</p>
+            <pre><code>xattr -dr com.apple.quarantine "/Applications/TagTrail.app"</code></pre>
           </li>
           <li>
-            <h3>Explore Demo Mode or connect Google Find Hub</h3>
-            <p>Click <strong>Try Demo Workspace</strong> immediately with no account, or connect an authorized account via an existing <code>GoogleFindMyTools</code> export (<code>Auth/secrets.json</code>) or a local Chromium browser + matching ChromeDriver.</p>
+            <h3>Android APK</h3>
+            <p>Download <code data-apk-filename>TagTrail-0.3.0-android.apk</code> from the <a href="https://github.com/hardiksethi22/tagtrail/releases/latest" data-download-apk>latest release</a>, allow installation from your browser or file manager, and explore Demo Mode immediately or sign in with an authorized Google account.</p>
           </li>
         </ol>
-
-        <div class="limitations-box">
-          <h3>Scope &amp; upstream notice</h3>
-          <p>
-            TagTrail uses a pinned checkout of <a href="https://github.com/leonboe1/GoogleFindMyTools" target="_blank" rel="noopener">GoogleFindMyTools</a> (GNU GPLv3). Unofficial Find Hub protocols can change without notice, polling only runs while the Mac is awake and connected, and live Google account discovery/decryption remains experimental until verified with your own authorized tracker.
-          </p>
-        </div>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>TagTrail · Native SwiftUI, MapKit, SQLite &amp; Keychain · Upstream GoogleFindMyTools licensed under GPLv3.</p>
+      <p>TagTrail · Native macOS (SwiftUI) &amp; Android (Compose) · GNU GPLv3.</p>
       <div class="footer-links">
+        <a href="https://github.com/hardiksethi22/tagtrail/blob/master/LICENSE" target="_blank" rel="noopener">License</a>
         <a href="https://github.com/hardiksethi22/tagtrail/blob/master/SECURITY.md" target="_blank" rel="noopener">Security</a>
+        <a href="https://github.com/hardiksethi22/tagtrail/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
         <a href="https://github.com/hardiksethi22/tagtrail/blob/master/KNOWN_LIMITATIONS.md" target="_blank" rel="noopener">Limitations</a>
         <a href="https://github.com/hardiksethi22/tagtrail/releases" target="_blank" rel="noopener">Releases</a>
       </div>
