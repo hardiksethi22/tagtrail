@@ -701,13 +701,17 @@ final class ServiceTests: XCTestCase {
         } catch ProviderFailure.authenticationRequired {}
         await coordinator.setSuspended(true)
         await coordinator.reset()
-        XCTAssertEqual(await coordinator.remainingCooldownMS(), 0)
-        XCTAssertFalse(await coordinator.isAuthenticationPaused())
+        let resetCooldown = await coordinator.remainingCooldownMS()
+        let resetPaused = await coordinator.isAuthenticationPaused()
+        XCTAssertEqual(resetCooldown, 0)
+        XCTAssertFalse(resetPaused)
         let emptyDB = try Database(url: directory.appendingPathComponent("empty-cooldown.sqlite"))
         try await coordinator.restoreCooldown(from: db)
-        XCTAssertTrue(await coordinator.remainingCooldownMS() > 0)
+        let restoredCooldown = await coordinator.remainingCooldownMS()
+        XCTAssertTrue(restoredCooldown > 0)
         try await coordinator.restoreCooldown(from: emptyDB)
-        XCTAssertEqual(await coordinator.remainingCooldownMS(), 0)
+        let emptyCooldown = await coordinator.remainingCooldownMS()
+        XCTAssertEqual(emptyCooldown, 0)
     }
 
     @MainActor
@@ -751,7 +755,8 @@ final class ServiceTests: XCTestCase {
         let second = try await service.resolveAddress(for: pos, enabled: true, demo: false)
         XCTAssertEqual(first, .resolved("Null Island"))
         XCTAssertEqual(second, .resolved("Null Island"))
-        XCTAssertEqual(await geocoder.calls, 1)
+        let geocodeCalls = await geocoder.calls
+        XCTAssertEqual(geocodeCalls, 1)
 
         let skipped = try await service.resolveAddress(for: pos, enabled: false, demo: false)
         XCTAssertEqual(skipped, .skipped)
@@ -919,12 +924,14 @@ final class ServiceTests: XCTestCase {
         await model.startSound()
         XCTAssertEqual(model.ringingDeviceID, tracker.id)
         XCTAssertNil(model.soundBusyDeviceID)
-        XCTAssertEqual(await provider.startCount, 1)
+        let startCount = await provider.startCount
+        XCTAssertEqual(startCount, 1)
 
         await model.stopSound()
         XCTAssertNil(model.ringingDeviceID)
         XCTAssertNil(model.soundBusyDeviceID)
-        XCTAssertEqual(await provider.stopCount, 1)
+        let stopCount = await provider.stopCount
+        XCTAssertEqual(stopCount, 1)
 
         XCTAssertEqual(AppModel.stageDescription(for: "sound-requested"), "Sending play sound command…")
         XCTAssertEqual(AppModel.stageDescription(for: "stop-sound-requested"), "Sending stop sound command…")
@@ -1042,7 +1049,8 @@ final class ServiceTests: XCTestCase {
         let nextProvider = RecordingProvider(pollSightings: [extra])
         try await model.activateLiveWorkspace(provider: nextProvider, discover: false)
         await model.pollNow()
-        XCTAssertEqual((await notifier.sent).count, 1)
+        let sentAlerts = await notifier.sent
+        XCTAssertEqual(sentAlerts.count, 1)
 
         // Denied authorization keeps toggle off.
         let deniedNotifier = StubNotifier(authorized: false)
