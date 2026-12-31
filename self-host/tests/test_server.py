@@ -326,6 +326,26 @@ class SelfHostTests(unittest.TestCase):
         self.assertIsNotNone(dev["last_success_ms"])
         self.assertIsNone(dev["last_error"])
 
+    def test_session_persists_across_service_restart_and_logout_revokes(self):
+        code, headers, _ = self._req("POST", "/api/login", {"token": "secret-test-token"})
+        self.assertEqual(code, 200)
+        cookie = headers.get("Set-Cookie", "")
+        self.assertIn("Max-Age=2592000", cookie)
+        session_pair = cookie.split(";")[0]
+
+        restarted = selfhost.TagTrailService(
+            data_dir=self.data_dir,
+            access_token="secret-test-token",
+            poll_interval_seconds=0,
+        )
+        try:
+            sid = session_pair.split("=", 1)[1]
+            self.assertTrue(restarted.verify_session(sid))
+            restarted.clear_session(sid)
+            self.assertFalse(restarted.verify_session(sid))
+        finally:
+            restarted.close()
+
 
 if __name__ == "__main__":
     unittest.main()

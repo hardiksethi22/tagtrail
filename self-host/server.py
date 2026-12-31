@@ -185,6 +185,10 @@ class TrailDatabase:
                     label TEXT NOT NULL,
                     fetched_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    expires_at REAL NOT NULL
+                );
                 """
             )
             cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()}
@@ -315,6 +319,28 @@ class TrailDatabase:
                 """,
                 (cache_key, label, now_ms),
             )
+            self._conn.commit()
+
+    def put_session(self, token_hash: str, expires_at: float, now_ts: float) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now_ts,))
+            self._conn.execute(
+                "INSERT OR REPLACE INTO sessions(token_hash, expires_at) VALUES (?, ?)",
+                (token_hash, expires_at),
+            )
+            self._conn.commit()
+
+    def get_session_expiry(self, token_hash: str) -> float | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT expires_at FROM sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        return float(row["expires_at"]) if row else None
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
             self._conn.commit()
 
     def prune_sightings_older_than(self, cutoff_ms: int) -> int:
@@ -480,7 +506,6 @@ class TagTrailService:
         raw_style = str(saved.get("map_style") or "standard")
         self.map_style = raw_style if raw_style in ("standard", "imagery", "hybrid") else "standard"
         self.grouped_sightings = bool(saved.get("grouped_sightings", True))
-        self._sessions: dict[str, float] = {}
         self._session_lock = threading.Lock()
         self._poll_lock = threading.Lock()
         self._geocode_lock = threading.Lock()
@@ -628,22 +653,27 @@ class TagTrailService:
             return False
         return hmac.compare_digest(candidate.encode("utf-8"), self.access_token.encode("utf-8"))
 
+    def _session_hash(self, sid: str) -> str:
+        return hashlib.sha256(sid.encode("utf-8")).hexdigest()
+
     def create_session(self) -> str:
         sid = secrets.token_urlsafe(32)
+        now = time.time()
         with self._session_lock:
-            self._sessions[sid] = time.time() + 7 * 86400
+            self.db.put_session(self._session_hash(sid), now + 30 * 86400, now)
         return sid
 
     def verify_session(self, sid: str | None) -> bool:
         if not sid:
             return False
         now = time.time()
+        token_hash = self._session_hash(sid)
         with self._session_lock:
-            exp = self._sessions.get(sid)
+            exp = self.db.get_session_expiry(token_hash)
             if exp is None:
                 return False
             if exp < now:
-                self._sessions.pop(sid, None)
+                self.db.delete_session(token_hash)
                 return False
             return True
 
@@ -651,7 +681,7 @@ class TagTrailService:
         if not sid:
             return
         with self._session_lock:
-            self._sessions.pop(sid, None)
+            self.db.delete_session(self._session_hash(sid))
 
     def status_summary(self) -> dict[str, Any]:
         apple_session = self.store.load_json("apple_session") or {}
@@ -1111,7 +1141,7 @@ def make_handler(service: TagTrailService) -> type[BaseHTTPRequestHandler]:
                     self._send_json(401, {"error": "invalid-token"})
                     return
                 sid = service.create_session()
-                cookie = f"{SESSION_COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800"
+                cookie = f"{SESSION_COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"
                 self._send_json(200, {"ok": True}, extra_headers={"Set-Cookie": cookie})
                 return
             if path == "/api/logout":
