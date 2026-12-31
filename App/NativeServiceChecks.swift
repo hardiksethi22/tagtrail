@@ -41,8 +41,8 @@ enum NativeServiceChecks {
             (result + "; exit 7", .failedExit, .seconds(3)),
             (#"printf '{"protocol_version":1,"request_id":"%s","event":"result","payload":{}}' "$id""#, .malformedOutput, .seconds(3)),
             (#"printf '{"protocol_version":2,"request_id":"%s","event":"result","payload":{}}\n' "$id""#, .malformedOutput, .seconds(3)),
-            (#"/usr/bin/awk 'BEGIN { for(i=0;i<1048577;i++) printf "x"; printf "\n" }'"#, .outputLimit, .seconds(5)),
-            (#"/usr/bin/awk 'BEGIN { for(i=0;i<9000000;i++) printf "x" }' >&2; "# + result, .outputLimit, .seconds(10)),
+            (#"/usr/bin/awk 'BEGIN { s=sprintf("%1024s",""); gsub(/ /,"x",s); for(i=0;i<1024;i++) printf "%s", s; printf "x\n" }'"#, .outputLimit, .seconds(5)),
+            (#"/usr/bin/awk 'BEGIN { s=sprintf("%1000s",""); gsub(/ /,"x",s); for(i=0;i<9000;i++) printf "%s", s }' >&2; "# + result, .outputLimit, .seconds(10)),
             (#"/usr/bin/awk -v id="$id" 'BEGIN { for(i=0;i<110000;i++) printf "{\"protocol_version\":1,\"request_id\":\"%s\",\"event\":\"progress\",\"payload\":{}}\n", id }'; "# + result, .outputLimit, .seconds(10)),
             ("exec /bin/sleep 30", .timeout, .milliseconds(100))
         ]

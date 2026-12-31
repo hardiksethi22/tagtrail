@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Survey Atlas Maritime Cobalt canvas -->
+    <!-- Maritime Cobalt canvas -->
     <path
         android:fillColor="#1D4E89"
         android:pathData="M0,0h108v108h-108z" />
@@ -12,11 +12,11 @@
     <path
         android:fillColor="#00000000"
         android:pathData="M58,46 m-27,0 a27,27 0 1,0 54,0 a27,27 0 1,0 -54,0"
-        android:strokeColor="#1FFCFBFA"
+        android:strokeColor="#1FFFFFFF"
         android:strokeWidth="1.4" />
     <path
         android:fillColor="#00000000"
         android:pathData="M58,46 m-40,0 a40,40 0 1,0 80,0 a40,40 0 1,0 -80,0"
-        android:strokeColor="#12FCFBFA"
+        android:strokeColor="#12FFFFFF"
         android:strokeWidth="1.2" />
 </vector>

@@ -9,13 +9,13 @@ Local-first **macOS**, **Android**, and **self-hosted** apps for authorized **Go
 
 ## Screenshots
 
-| Survey Atlas Demo (Light) | Survey Atlas Demo (Dark) |
+| Interactive Demo (Light) | Interactive Demo (Dark) |
 | :---: | :---: |
-| ![TagTrail Survey Atlas interactive demo in light mode](docs/screenshots/demo-site-light.png) | ![TagTrail Survey Atlas interactive demo in dark mode](docs/screenshots/demo-site-dark.png) |
+| ![TagTrail interactive demo in light mode](docs/screenshots/demo-site-light.png) | ![TagTrail interactive demo in dark mode](docs/screenshots/demo-site-dark.png) |
 
 **Self-hosted multi-network web UI (Google trackers, Android phones, iPhones & AirTags):**
 
-![TagTrail self-hosted Survey Atlas dashboard showing AirTag, iPhone, Pixel, and tracker](docs/screenshots/self-host-dashboard.png)
+![TagTrail self-hosted dashboard showing AirTag, iPhone, Pixel, and tracker](docs/screenshots/self-host-dashboard.png)
 
 ## Engineering Highlights
 
@@ -55,7 +55,7 @@ flowchart LR
 
 ## Features
 
-- **Minimal Calm Cartography workspace:** Light and dark adaptive map UI on macOS (MapKit) and Android (MapLibre) with tracker sidebar/rail, accuracy radius rings, live locating pulses, map style switching, and collapsible time-windowed timeline/inspector (`1h`, `24h`, `7d`, `All`, search `⌘F`, grouped vs. raw sightings).
+- **Adaptive map workspace:** Light and dark neutral UI on macOS (MapKit) and Android (MapLibre) with tracker sidebar/rail, accuracy radius rings, live locating pulses, map style switching, and collapsible time-windowed timeline/inspector (`1h`, `24h`, `7d`, `All`, search `⌘F`, grouped vs. raw sightings).
 - **Play / Stop Sound cloud relay:** Sends start/stop sound commands through the Find Hub relay for supported trackers (cloud-only — macOS does not send direct BLE ringing packets).
 - **Movement Alerts:** `MovementDetector` evaluates incoming coordinates against prior sighting state with calm cooldown pacing, and `NotificationService` delivers local alerts without noisy repeats at rest.
 - **Self-contained Google Sign-In (zero browser extensions):** On macOS, clicking **Sign in with Google** opens a non-persistent in-app `WKWebView` sheet ([`GoogleWebSignInView.swift`](App/Views/GoogleWebSignInView.swift)) supporting password & 2FA with zero external installs; **`Auth/secrets.json` import** (recommended for passkey / hardware-key accounts) and optional Chromium CDP / ChromeDriver fallbacks sit under **More sign-in options**. On Android, the embedded WebView handles password/2FA while **Import secrets.json** supports passkey accounts.
@@ -63,7 +63,7 @@ flowchart LR
 - **Raw CSV export (`⌘E`):** Streams unique observations directly from local storage with ISO-8601 UTC timestamps and spreadsheet formula sanitization.
 - **Instant Demo Mode:** Try the full workspace offline on macOS, Android, or in the browser on the [project website](https://hardiksethi22.github.io/tagtrail/) with synthetic data and zero account setup.
 - **Multi-network phones, Apple Find My & AirTags (macOS & self-host):** Tracks Google Find Hub trackers + Android phones (`IDENTIFIER_ANDROID`, strictly locked to Ring/Locate/Stop Ring), Apple iPhone/iPad/Mac/Watch/AirPods via `pyicloud` (MIT, 2FA + Play Sound), and official AirTags via `findmy` (MIT) using user-imported `.plist`/`.json` keyfiles (no Keychain or SIP bypass).
-- **Optional self-hosted daemon ([`self-host/`](self-host/README.md)):** Single-user Docker / Python 3.12 server (default `127.0.0.1:8787` for Tailscale/WireGuard) with SQLite WAL history, `0600` AES-256-GCM credentials, Survey Atlas web UI, webhook movement alerts, and CSV export.
+- **Optional self-hosted daemon ([`self-host/`](self-host/README.md)):** Single-user Docker / Python 3.12 server (default `127.0.0.1:8787` for Tailscale/WireGuard) with SQLite WAL history, `0600` AES-256-GCM credentials, zero-build web UI, webhook movement alerts, and CSV export.
 
 ## Why no hosted web app?
 
@@ -140,7 +140,7 @@ xattr -d com.apple.quarantine "$(command -v chromedriver)"
 
 TagTrail is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE), matching the bundled [`GoogleFindMyTools`](https://github.com/leonboe1/GoogleFindMyTools) upstream worker.
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Data model, Calm Cartography UI, credential store, Sound/Movement components, and Android client overview.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Data model, adaptive UI, credential store, Sound/Movement components, and Android client overview.
 - [SECURITY.md](SECURITY.md) — Honest threat model for `0600` AES-256-GCM storage, Android Keystore, network disclosures, and redaction rules.
 - [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) — Cloud-only sound relay, live hardware verification status, and toolchain boundaries.
 - [UPSTREAM_INTEGRATION.md](UPSTREAM_INTEGRATION.md) — Pinned `GoogleFindMyTools` commit (`660be5395702ff7f1a6174f4ec4c865a57c7b527`) and GPLv3 notices.

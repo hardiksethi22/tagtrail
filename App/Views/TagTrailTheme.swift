@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TagTrailCore
 
-// MARK: - Design System ("Survey Atlas")
+// MARK: - Design System
 
 /// Adaptive neutral surfaces with distinct colors for actions and landmarks.
 enum TrailStyle {
@@ -75,7 +75,7 @@ enum TrailStyle {
     )
 
     static let onAccent = dynamic(
-        light: hex(0xFCFBFA),
+        light: hex(0xFFFFFF),
         dark: hex(0x091830)
     )
 

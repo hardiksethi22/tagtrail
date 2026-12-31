@@ -657,7 +657,7 @@ fun DevicePickerSheet(
                                         append(device.network)
                                         if (latest != null) {
                                             append(" · ")
-                                            append(Formatters.relativeTime(latest.effectiveTimeMs, nowMs))
+                                            append(Formatters.reportRelativeTime(latest, nowMs))
                                         }
                                     }
                                     Text(
@@ -796,7 +796,7 @@ fun MapHistorySheet(
                             "No sightings recorded yet"
                         },
                         body = if (latestObservation != null) {
-                            "Latest report was ${Formatters.relativeTime(latestObservation.effectiveTimeMs, nowMs)}."
+                            "${Formatters.reportRelativeTime(latestObservation, nowMs)}."
                         } else {
                             "Use Locate Now on the map to fetch this tracker's latest position."
                         },
@@ -829,7 +829,7 @@ fun MapHistorySheet(
                             else -> "Location unavailable"
                         }
                         val subtitle = buildString {
-                            append(Formatters.relativeTime(sighting.effectiveTimeMs, nowMs))
+                            append(Formatters.reportRelativeTime(sighting, nowMs))
                             append(" · ")
                             append(Formatters.absoluteTime(sighting.effectiveTimeMs))
                         }

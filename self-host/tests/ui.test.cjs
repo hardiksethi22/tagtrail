@@ -6,9 +6,15 @@ const vm = require("node:vm");
 
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 
-async function openDashboard(fetch) {
+async function openDashboard(fetch, options = {}) {
   const nodes = new Map();
-  const context2d = new Proxy({}, { get: () => () => {} });
+  const drawCalls = [];
+  const context2d = new Proxy({}, {
+    get: (_target, prop) => (...args) => {
+      if (prop === "fillRect") drawCalls.push(args);
+    },
+  });
+  let clearedTimers = [];
   class Element {
     constructor() {
       this.children = [];
@@ -52,15 +58,17 @@ async function openDashboard(fetch) {
   };
   const window = {
     devicePixelRatio: 1,
-    matchMedia: () => ({ matches: false }),
+    matchMedia: options.matchMedia || (() => ({ matches: false })),
     addEventListener() {},
   };
   const source = fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8");
   vm.runInNewContext(source, {
     document, window, fetch, Image: class {}, getComputedStyle: () => ({ getPropertyValue: () => "" }),
-    setTimeout: () => 1, clearTimeout() {}, console, Date, Math, Number, Map, Promise,
+    setTimeout: () => 42, clearTimeout: (id) => clearedTimers.push(id), console, Date, Math, Number, Map, Promise,
   });
   await new Promise(setImmediate);
+  element.drawCalls = drawCalls;
+  element.clearedTimers = clearedTimers;
   return element;
 }
 
@@ -253,4 +261,131 @@ test("changing the history window does not show results from the previous window
   assert.match(element("hero-meta").textContent, /20\.00000/);
   assert.equal(element("window-7d").getAttribute("aria-pressed"), "true");
   assert.equal(element("window-24h").getAttribute("aria-pressed"), "false");
+});
+
+test("device list marks active row and distinguishes reported vs recorded times", async () => {
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({ apple_accessories: [] });
+    if (url === "/api/devices") return response({ devices: [
+      { id: "a", name: "Keys", network: "google", kind: "tracker", profile_id: "google",
+        latest_time_ms: 1700000000000, latest_provider_timestamp_ms: 1700000000000 },
+      { id: "b", name: "Bag", network: "google", kind: "tracker", profile_id: "google",
+        latest_time_ms: 1700000000000, latest_provider_timestamp_ms: null },
+    ] });
+    if (url.startsWith("/api/sightings?device_id=a")) return response({ sightings: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const [first, second] = element("device-list").children;
+  assert.equal(first.getAttribute("aria-current"), "true");
+  assert.equal(second.getAttribute("aria-current"), "false");
+  assert.match(first.children[1].textContent, /^Reported /);
+  assert.match(second.children[1].textContent, /^Recorded /);
+});
+
+test("locking clears account status, login error, export link, and toast timer", async () => {
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({
+      google_connected: true,
+      google_email: "alice@example.com",
+      apple_connected: true,
+      apple_email: "alice@icloud.com",
+      apple_accessories: [{ id: "airtag:1", name: "Wallet", model: "AirTag" }],
+    });
+    if (url === "/api/devices") return response({ devices: [
+      { id: "a", name: "Keys", network: "google", kind: "tracker", profile_id: "google" },
+    ] });
+    if (url.startsWith("/api/sightings?device_id=a")) return response({ sightings: [] });
+    if (url === "/api/google/refresh") return response({});
+    if (url === "/api/logout") return response({});
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  element("login-error").textContent = "old error";
+  element("login-error").hidden = false;
+  element("export-csv").href = "/api/export.csv?device_id=a";
+  await element("google-refresh").handlers.click();
+  await element("logout-btn").handlers.click();
+  assert.equal(element("login-error").textContent, "");
+  assert.equal(element("login-error").hidden, true);
+  assert.equal(element("google-status").textContent, "Trackers & Android phones");
+  assert.equal(element("apple-status").textContent, "iPhones, Macs, Watches & AirTags");
+  assert.equal(element("apple-accessories").children.length, 0);
+  assert.equal(element("export-csv").href, "/api/export.csv");
+  assert.ok(element.clearedTimers.includes(42));
+});
+
+test("account panel and disconnect failures surface errors instead of rejecting", async () => {
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({ apple_accessories: [] });
+    if (url === "/api/devices") return response({ devices: [] });
+    if (url === "/api/google/disconnect") return response({ error: "Disconnect failed" }, 502);
+    if (url === "/api/apple/disconnect") return response({ error: "Apple disconnect failed" }, 502);
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await element("google-disconnect").handlers.click();
+  assert.match(element("status-toast").textContent, /Could not disconnect Google: Disconnect failed/);
+  await element("apple-disconnect").handlers.click();
+  assert.match(element("status-toast").textContent, /Could not disconnect Apple: Apple disconnect failed/);
+});
+
+test("open-connections error reports a toast instead of opening a stale dialog", async () => {
+  let statusCalls = 0;
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") {
+      statusCalls++;
+      return statusCalls === 1
+        ? response({ apple_accessories: [] })
+        : response({ error: "Status unavailable" }, 503);
+    }
+    if (url === "/api/devices") return response({ devices: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  element("connections-dialog").showModal = () => { element("connections-dialog").open = true; };
+  await element("open-connections").handlers.click();
+  assert.notEqual(element("connections-dialog").open, true);
+  assert.match(element("status-toast").textContent, /Could not load accounts: Status unavailable/);
+});
+
+test("superseded sighting response does not trigger an extra map redraw", async () => {
+  const sighting = (latitude) => ({
+    kind: "geographic", latitude, longitude: 1, accuracy: null,
+    provider_timestamp_ms: 1700000000000, ingested_at_ms: 1700000000000,
+  });
+  let resolveBag;
+  const bagResponse = new Promise((resolve) => { resolveBag = resolve; });
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({ apple_accessories: [] });
+    if (url === "/api/devices") return response({ devices: [
+      { id: "a", name: "Keys", network: "google", kind: "tracker", profile_id: "google" },
+      { id: "b", name: "Bag", network: "google", kind: "tracker", profile_id: "google" },
+    ] });
+    if (url.startsWith("/api/sightings?device_id=a")) return response({ sightings: [sighting(10)] });
+    if (url.startsWith("/api/sightings?device_id=b")) return bagResponse;
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const pendingBag = element("device-list").children[1].handlers.click();
+  await element("device-list").children[0].handlers.click();
+  const drawsBefore = element.drawCalls.length;
+  resolveBag(response({ sightings: [sighting(66)] }));
+  await pendingBag;
+  assert.equal(element.drawCalls.length, drawsBefore);
+});
+
+test("color scheme changes redraw the canvas map", async () => {
+  let onChange;
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({ apple_accessories: [] });
+    if (url === "/api/devices") return response({ devices: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  }, {
+    matchMedia: () => ({
+      matches: false,
+      addEventListener(event, handler) {
+        if (event === "change") onChange = handler;
+      },
+    }),
+  });
+  assert.equal(typeof onChange, "function");
+  const drawsBefore = element.drawCalls.length;
+  onChange();
+  assert.equal(element.drawCalls.length, drawsBefore + 1);
 });

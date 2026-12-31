@@ -161,6 +161,59 @@ class SelfHostTests(unittest.TestCase):
         code, _, _ = self._req("GET", "/../../etc/passwd")
         self.assertEqual(code, 404)
 
+    def test_static_prefix_traversal_blocked(self):
+        sibling = self.data_dir / "static-secret"
+        sibling.mkdir(exist_ok=True)
+        (sibling / "secret.txt").write_text("top-secret", encoding="utf-8")
+        with patch.object(selfhost, "STATIC_DIR", self.data_dir / "static"):
+            (self.data_dir / "static").mkdir(exist_ok=True)
+            code, _, _ = self._req("GET", "/../static-secret/secret.txt")
+        self.assertEqual(code, 404)
+
+    def test_devices_expose_latest_provider_timestamp_and_webhook_ingested_fallback(self):
+        self.service.db.upsert_devices("apple-profile", [
+            {"id": "icloud:p1", "name": "Phone", "network": "apple", "kind": "phone"},
+            {"id": "icloud:p2", "name": "Keys", "network": "apple", "kind": "tracker"},
+        ])
+        self.service.db.insert_sightings("icloud:p1", [{
+            "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+            "accuracy": 10.0, "provider_timestamp_ms": None,
+            "timestamp_provenance": "unknown", "source": "apple-find-my",
+        }], 1_760_000_000_000)
+        self.service.db.insert_sightings("icloud:p2", [{
+            "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+            "accuracy": 10.0, "provider_timestamp_ms": 1_760_000_005_000,
+            "timestamp_provenance": "provider", "source": "apple-find-my",
+        }], 1_760_000_006_000)
+
+        code, _, raw = self._req("GET", "/api/devices", headers={"Authorization": "Bearer secret-test-token"})
+        self.assertEqual(code, 200)
+        by_id = {d["id"]: d for d in json.loads(raw)["devices"]}
+        self.assertIsNone(by_id["icloud:p1"]["latest_provider_timestamp_ms"])
+        self.assertEqual(by_id["icloud:p1"]["latest_time_ms"], 1_760_000_000_000)
+        self.assertEqual(by_id["icloud:p2"]["latest_provider_timestamp_ms"], 1_760_000_005_000)
+
+        self.service.webhook_url = "https://example.invalid/hook"
+        mock_sightings = [
+            {
+                "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+                "accuracy": 10.0, "provider_timestamp_ms": None, "ingested_at_ms": 1_760_000_010_000,
+            },
+            {
+                "kind": "geographic", "latitude": 37.7900, "longitude": -122.4194,
+                "accuracy": 10.0, "provider_timestamp_ms": None, "ingested_at_ms": 1_760_000_020_000,
+            },
+        ]
+        with patch("urllib.request.urlopen") as mock_open:
+            self.service._maybe_notify_movement(
+                by_id["icloud:p1"],
+                {"latitude": 37.7749, "longitude": -122.4194},
+                mock_sightings,
+            )
+        mock_open.assert_called_once()
+        payload = json.loads(mock_open.call_args[0][0].data.decode("utf-8"))
+        self.assertGreater(payload["distance_meters"], 1000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,7 @@ spatial rounding). The first stored raw observation is preserved immutably.
 
 See [SECURITY.md](SECURITY.md) for the exact threat model and FileVault note.
 
-## macOS interface layer (Calm Cartography)
+## macOS interface layer
 
 Views under `App/Views/` observe one `@Observable @MainActor AppModel`
 ([`App/AppModel.swift`](App/AppModel.swift)) through the environment and hold

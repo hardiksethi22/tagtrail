@@ -42,18 +42,27 @@
   function showLogin() {
     sessionGeneration++;
     sightingsRequest++;
+    clearTimeout(toast._t);
+    toast._t = null;
     state.devices = [];
     state.selectedId = null;
     state.sightings = [];
+    state.apple2faMethod = "trusted_device";
     state.map = { lat: 20, lon: 0, zoom: 2, dragging: false, lastX: 0, lastY: 0 };
     state.tiles.clear();
     el("login-screen").hidden = false;
+    el("login-error").textContent = "";
+    el("login-error").hidden = true;
     el("app").hidden = true;
     el("device-list").replaceChildren();
     el("sighting-list").replaceChildren();
     el("sighting-count").textContent = "0";
     el("hero-card").hidden = true;
     el("status-toast").hidden = true;
+    el("google-status").textContent = "Trackers & Android phones";
+    el("apple-status").textContent = "iPhones, Macs, Watches & AirTags";
+    el("apple-accessories").replaceChildren();
+    el("export-csv").href = "/api/export.csv";
     el("apple-email").value = "";
     el("apple-password").value = "";
     el("apple-2fa-code").value = "";
@@ -261,6 +270,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "device-row" + (d.id === state.selectedId ? " is-selected" : "");
+      btn.setAttribute("aria-current", d.id === state.selectedId ? "true" : "false");
 
       const top = document.createElement("div");
       top.className = "device-row-top";
@@ -274,7 +284,13 @@
 
       const sub = document.createElement("span");
       sub.className = "device-row-sub mono";
-      sub.textContent = d.latest_time_ms ? relTime(d.latest_time_ms) : "No sightings";
+      if (d.latest_time_ms == null) {
+        sub.textContent = "No sightings";
+      } else if (d.latest_provider_timestamp_ms === undefined) {
+        sub.textContent = relTime(d.latest_time_ms);
+      } else {
+        sub.textContent = `${d.latest_provider_timestamp_ms != null ? "Reported" : "Recorded"} ${relTime(d.latest_time_ms)}`;
+      }
 
       btn.append(top, sub);
       btn.addEventListener("click", () => selectDevice(d.id));
@@ -332,14 +348,17 @@
   }
 
   async function selectDevice(id) {
+    const session = sessionGeneration;
     state.selectedId = id;
     renderDevices();
     clearSightings();
     try {
-      await loadSightings();
-      fitTrail();
+      const loaded = await loadSightings();
+      if (loaded && session === sessionGeneration) fitTrail();
     } catch (err) {
-      toast(`Could not load sightings: ${err.message}`);
+      if (session === sessionGeneration && !el("app").hidden) {
+        toast(`Could not load sightings: ${err.message}`);
+      }
     }
   }
 
@@ -365,34 +384,37 @@
     if (state.selectedId !== previousSelectedId) {
       clearSightings();
     }
-    if (state.selectedId) {
-      await loadSightings();
-      fitTrail();
-    } else {
-      await loadSightings();
-      drawMap();
+    if (await loadSightings()) {
+      if (state.selectedId) fitTrail();
+      else drawMap();
     }
   }
 
   async function loadSightings() {
     const request = ++sightingsRequest;
-    if (!state.selectedId) { state.sightings = []; renderHero(); renderSightings(); return; }
+    if (!state.selectedId) {
+      state.sightings = [];
+      renderHero();
+      renderSightings();
+      return true;
+    }
     const deviceId = state.selectedId;
     let data;
     try {
       data = await api(`/api/sightings?device_id=${encodeURIComponent(deviceId)}&window=${encodeURIComponent(state.window)}`);
     } catch (err) {
-      if (request !== sightingsRequest) return;
+      if (request !== sightingsRequest) return false;
       if (!state.sightings.length && !el("app").hidden) {
         el("hero-meta").textContent = "Could not load sightings.";
         renderSightings("Could not load sightings.");
       }
       throw err;
     }
-    if (request !== sightingsRequest) return;
+    if (request !== sightingsRequest) return false;
     state.sightings = data.sightings || [];
     renderHero();
     renderSightings();
+    return true;
   }
 
   async function loadStatus() {
@@ -418,9 +440,17 @@
       btn.className = "btn btn-ghost btn-sm";
       btn.textContent = "Remove";
       btn.addEventListener("click", async () => {
-        await api("/api/apple/accessory/remove", { method: "POST", body: JSON.stringify({ id: acc.id }) });
-        await loadStatus();
-        await loadDevices();
+        const actionSession = sessionGeneration;
+        try {
+          await api("/api/apple/accessory/remove", { method: "POST", body: JSON.stringify({ id: acc.id }) });
+          if (actionSession !== sessionGeneration) return;
+          await loadStatus();
+          await loadDevices();
+        } catch (err) {
+          if (actionSession === sessionGeneration && !el("app").hidden) {
+            toast(`Could not remove AirTag: ${err.message}`);
+          }
+        }
       });
       li.append(label, btn);
       list.appendChild(li);
@@ -470,8 +500,17 @@
     });
 
     el("open-connections").addEventListener("click", async () => {
-      await loadStatus();
-      el("connections-dialog").showModal();
+      const session = sessionGeneration;
+      try {
+        await loadStatus();
+        if (session === sessionGeneration && !el("app").hidden) {
+          el("connections-dialog").showModal();
+        }
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) {
+          toast(`Could not load accounts: ${err.message}`);
+        }
+      }
     });
     el("close-connections").addEventListener("click", () => el("connections-dialog").close());
 
@@ -491,15 +530,27 @@
     });
 
     el("google-refresh").addEventListener("click", async () => {
+      const session = sessionGeneration;
       try {
         await api("/api/google/refresh", { method: "POST", body: "{}" });
+        if (session !== sessionGeneration) return;
         await loadDevices();
-        toast("Google devices refreshed.");
-      } catch (err) { toast(err.message); }
+        if (session === sessionGeneration) toast("Google devices refreshed.");
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) toast(err.message);
+      }
     });
     el("google-disconnect").addEventListener("click", async () => {
-      await api("/api/google/disconnect", { method: "POST", body: "{}" });
-      await Promise.all([loadStatus(), loadDevices()]);
+      const session = sessionGeneration;
+      try {
+        await api("/api/google/disconnect", { method: "POST", body: "{}" });
+        if (session !== sessionGeneration) return;
+        await Promise.all([loadStatus(), loadDevices()]);
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) {
+          toast(`Could not disconnect Google: ${err.message}`);
+        }
+      }
     });
 
     el("apple-login-form").addEventListener("submit", async (e) => {
@@ -549,50 +600,73 @@
     });
 
     el("apple-refresh").addEventListener("click", async () => {
+      const session = sessionGeneration;
       try {
         await api("/api/apple/refresh", { method: "POST", body: "{}" });
+        if (session !== sessionGeneration) return;
         await loadDevices();
-        toast("Apple devices refreshed.");
-      } catch (err) { toast(err.message); }
+        if (session === sessionGeneration) toast("Apple devices refreshed.");
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) toast(err.message);
+      }
     });
     el("apple-disconnect").addEventListener("click", async () => {
-      await api("/api/apple/disconnect", { method: "POST", body: "{}" });
-      el("apple-2fa-form").hidden = true;
-      await Promise.all([loadStatus(), loadDevices()]);
+      const session = sessionGeneration;
+      try {
+        await api("/api/apple/disconnect", { method: "POST", body: "{}" });
+        if (session !== sessionGeneration) return;
+        el("apple-2fa-form").hidden = true;
+        await Promise.all([loadStatus(), loadDevices()]);
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) {
+          toast(`Could not disconnect Apple: ${err.message}`);
+        }
+      }
     });
 
     el("locate-btn").addEventListener("click", async () => {
       if (!state.selectedId) return;
+      const session = sessionGeneration;
       el("locate-btn").disabled = true;
       try {
         const res = await api("/api/poll", { method: "POST", body: JSON.stringify({ device_id: state.selectedId }) });
+        if (session !== sessionGeneration) return;
         toast(`Recorded ${res.inserted} new sighting(s).`);
         await loadDevices();
       } catch (err) {
-        toast(`Locate failed: ${err.message}`);
+        if (session === sessionGeneration && !el("app").hidden) {
+          toast(`Locate failed: ${err.message}`);
+        }
       } finally {
-        el("locate-btn").disabled = false;
+        if (session === sessionGeneration) el("locate-btn").disabled = false;
       }
     });
 
     el("sound-btn").addEventListener("click", async () => {
       if (!state.selectedId) return;
+      const session = sessionGeneration;
       try {
         await api("/api/sound/start", { method: "POST", body: JSON.stringify({ device_id: state.selectedId }) });
-        toast("Play sound command sent.");
-      } catch (err) { toast(`Sound failed: ${err.message}`); }
+        if (session === sessionGeneration) toast("Play sound command sent.");
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) toast(`Sound failed: ${err.message}`);
+      }
     });
 
     el("stop-sound-btn").addEventListener("click", async () => {
       if (!state.selectedId) return;
+      const session = sessionGeneration;
       try {
         await api("/api/sound/stop", { method: "POST", body: JSON.stringify({ device_id: state.selectedId }) });
-        toast("Stop sound command sent.");
-      } catch (err) { toast(`Stop sound failed: ${err.message}`); }
+        if (session === sessionGeneration) toast("Stop sound command sent.");
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) toast(`Stop sound failed: ${err.message}`);
+      }
     });
 
     document.querySelectorAll(".window-pills .pill").forEach((pill) => {
       pill.addEventListener("click", async () => {
+        const session = sessionGeneration;
         document.querySelectorAll(".window-pills .pill").forEach((p) => {
           p.classList.remove("is-active");
           p.setAttribute("aria-pressed", "false");
@@ -602,10 +676,12 @@
         state.window = pill.dataset.window;
         clearSightings();
         try {
-          await loadSightings();
-          fitTrail();
+          const loaded = await loadSightings();
+          if (loaded && session === sessionGeneration) fitTrail();
         } catch (err) {
-          toast(`Could not load sightings: ${err.message}`);
+          if (session === sessionGeneration && !el("app").hidden) {
+            toast(`Could not load sightings: ${err.message}`);
+          }
         }
       });
     });
@@ -639,6 +715,10 @@
     }, { passive: false });
 
     window.addEventListener("resize", resizeCanvas);
+    const darkMedia = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (typeof darkMedia?.addEventListener === "function") {
+      darkMedia.addEventListener("change", drawMap);
+    }
   }
 
   async function boot() {

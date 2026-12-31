@@ -8,7 +8,7 @@ A lightweight, single-user Docker / Python 3.12 daemon that runs TagTrail's exis
 
 - **Zero extra runtime dependencies:** Uses Python 3.12 stdlib `ThreadingHTTPServer` + `sqlite3` WAL + `cryptography` AES-256-GCM (`0600` credential files inside `0700` `/data`).
 - **Multi-network:** Google Find Hub trackers + Android phones (import `secrets.json`), Apple iPhone/iPad/Mac/Watch/AirPods (iCloud + inline 2FA), and official AirTags (import your own `.plist`/`.json` keyfile).
-- **Survey Atlas Web UI (zero Node build step):** Light/dark responsive map with interactive pan/zoom, recency trail polyline, accuracy rings, history window switcher (`1h`/`24h`/`7d`/`All`), Locate Now, Play/Stop Sound, and formula-sanitized CSV export.
+- **Zero-build Web UI:** Light/dark responsive map with interactive pan/zoom, recency trail polyline, accuracy rings, history window switcher (`1h`/`24h`/`7d`/`All`), Locate Now, Play/Stop Sound, and formula-sanitized CSV export.
 - **Optional webhook movement alerts:** Set `TAGTRAIL_WEBHOOK_URL` (e.g. `ntfy`, Home Assistant) to receive JSON POST notifications when a device moves past `TAGTRAIL_MOVEMENT_THRESHOLD_METERS`.
 
 ## Quickstart with Docker / Colima

@@ -827,7 +827,7 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Survey Atlas Settings Controls
+// MARK: - Settings Controls
 
 private struct SettingsPillSelector<Option: Identifiable & Hashable>: View {
     @Binding var selection: Option

@@ -238,7 +238,7 @@ fun TagTrailBrandMark(
     size: Dp = 56.dp,
 ) {
     val containerColor = Color(0xFF1D4E89)
-    val markColor = Color(0xFFFCFBFA)
+    val markColor = Color(0xFFFFFFFF)
     Surface(
         modifier = modifier.size(size),
         shape = RoundedCornerShape(size * 0.27f),

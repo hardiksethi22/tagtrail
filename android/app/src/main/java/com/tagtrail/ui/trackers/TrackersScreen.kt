@@ -265,8 +265,13 @@ private fun TrackerRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (lastSeenMs != null) {
+                    val lastSeenText = if (latestSighting != null) {
+                        Formatters.reportRelativeTime(latestSighting, nowMs)
+                    } else {
+                        Formatters.relativeTime(lastSeenMs, nowMs)
+                    }
                     Text(
-                        text = Formatters.relativeTime(lastSeenMs, nowMs),
+                        text = lastSeenText,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = palette.inkMuted,
                         maxLines = 1,

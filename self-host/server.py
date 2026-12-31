@@ -218,6 +218,7 @@ class TrailDatabase:
                 SELECT d.id, d.profile_id, d.name, d.network, d.kind, d.tracking_enabled, d.last_polled_ms,
                        s.latitude, s.longitude, s.accuracy, s.semantic_label,
                        COALESCE(s.provider_timestamp_ms, s.ingested_at_ms) AS latest_time_ms,
+                       s.provider_timestamp_ms AS latest_provider_timestamp_ms,
                        s.kind AS latest_kind
                 FROM devices d
                 LEFT JOIN sightings s ON s.id = (
@@ -674,7 +675,14 @@ class TagTrailService:
         geo = [s for s in sightings if s.get("kind") == "geographic" and s.get("latitude") is not None and s.get("longitude") is not None]
         if not geo:
             return
-        newest = max(geo, key=lambda s: int(s.get("provider_timestamp_ms") or 0))
+        newest = max(
+            geo,
+            key=lambda s: int(
+                s["provider_timestamp_ms"]
+                if s.get("provider_timestamp_ms") is not None
+                else (s.get("ingested_at_ms") or 0)
+            ),
+        )
         distance = haversine_meters(
             float(prev_geo["latitude"]), float(prev_geo["longitude"]),
             float(newest["latitude"]), float(newest["longitude"]),
@@ -773,8 +781,9 @@ def make_handler(service: TagTrailService) -> type[BaseHTTPRequestHandler]:
 
         def _serve_static(self, rel_path: str) -> None:
             clean = "index.html" if rel_path in ("", "/") else rel_path.lstrip("/")
-            candidate = (STATIC_DIR / clean).resolve()
-            if not str(candidate).startswith(str(STATIC_DIR.resolve())) or not candidate.is_file():
+            static_root = STATIC_DIR.resolve()
+            candidate = (static_root / clean).resolve()
+            if not candidate.is_relative_to(static_root) or not candidate.is_file():
                 self._send_json(404, {"error": "not-found"})
                 return
             mime, _ = mimetypes.guess_type(str(candidate))

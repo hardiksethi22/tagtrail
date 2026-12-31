@@ -289,7 +289,7 @@ fun HistoryScreen(
                             icon = Icons.Outlined.Schedule,
                             iconTint = palette.statusWarning,
                             title = "No sightings in ${uiState.historyWindow.label}",
-                            body = "Latest recorded report was ${Formatters.relativeTime(latest.effectiveTimeMs, nowMs)}. Expand the time window to view older history.",
+                            body = "${Formatters.reportRelativeTime(latest, nowMs)}. Expand the time window to view older history.",
                             primaryActionLabel = if (canShow24h) "Show 24h" else "Show All",
                             onPrimaryAction = {
                                 onSetHistoryWindow(if (canShow24h) HistoryWindow.TWENTY_FOUR_HOURS else HistoryWindow.ALL)
