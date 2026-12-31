@@ -62,7 +62,7 @@ class SpotClient(
 
         return try {
             client.newCall(request).execute().use { response ->
-                GpsOAuthClient.checkHttpResponse(response)
+                GpsOAuthClient.checkHttpResponse(response, stageLabel = "spot-grpc")
                 checkGrpcStatus(response.header("grpc-status"))
                 val encoding = response.header("grpc-encoding")?.trim()?.lowercase()
                 val rawBody = GpsOAuthClient.readBodyBounded(response, GpsOAuthClient.MAX_RESPONSE_BYTES)
@@ -154,10 +154,22 @@ class SpotClient(
             val status = rawStatus?.trim()?.takeIf { it.isNotEmpty() } ?: return
             if (status == "0") return
             when (status) {
-                "7", "16" -> throw FindHubFailure(FindHubFailureCode.AUTHENTICATION_REQUIRED)
-                "8" -> throw FindHubFailure(FindHubFailureCode.RATE_LIMITED)
-                "4", "13", "14" -> throw FindHubFailure(FindHubFailureCode.NETWORK_UNAVAILABLE)
-                else -> throw FindHubFailure(FindHubFailureCode.PROTOCOL_ERROR, message = "gRPC status $status")
+                "7", "16" -> throw FindHubFailure(
+                    FindHubFailureCode.AUTHENTICATION_REQUIRED,
+                    message = "spot-grpc: gRPC status $status",
+                )
+                "8" -> throw FindHubFailure(
+                    FindHubFailureCode.RATE_LIMITED,
+                    message = "spot-grpc: gRPC status $status",
+                )
+                "4", "13", "14" -> throw FindHubFailure(
+                    FindHubFailureCode.NETWORK_UNAVAILABLE,
+                    message = "spot-grpc: gRPC status $status",
+                )
+                else -> throw FindHubFailure(
+                    FindHubFailureCode.PROTOCOL_ERROR,
+                    message = "spot-grpc: gRPC status $status",
+                )
             }
         }
     }

@@ -61,7 +61,7 @@ class NovaClient(
 
         return try {
             client.newCall(request).execute().use { response ->
-                GpsOAuthClient.checkHttpResponse(response)
+                GpsOAuthClient.checkHttpResponse(response, stageLabel = "nova")
                 GpsOAuthClient.readBodyBounded(response, GpsOAuthClient.MAX_RESPONSE_BYTES)
             }
         } catch (e: FindHubFailure) {

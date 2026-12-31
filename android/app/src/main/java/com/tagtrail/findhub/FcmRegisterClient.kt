@@ -117,7 +117,7 @@ class FcmRegisterClient(
 
                 val parsed = clientWithTimeout(timeoutMs).newCall(request).execute().use { response ->
                     if (response.code != 200) {
-                        GpsOAuthClient.checkHttpResponse(response)
+                        GpsOAuthClient.checkHttpResponse(response, stageLabel = "gcm-checkin")
                     }
                     val bytes = GpsOAuthClient.readBodyBounded(response)
                     FindHubProtos.decodeAndroidCheckinResponse(bytes)
@@ -175,7 +175,7 @@ class FcmRegisterClient(
                     .build()
 
                 val text = clientWithTimeout(timeoutMs).newCall(request).execute().use { response ->
-                    GpsOAuthClient.checkHttpResponse(response)
+                    GpsOAuthClient.checkHttpResponse(response, stageLabel = "gcm-register")
                     GpsOAuthClient.readBodyBounded(response).toString(Charsets.UTF_8).trim()
                 }
                 if (text.startsWith("Error") || "Error=" in text || '=' !in text) {
@@ -233,7 +233,7 @@ class FcmRegisterClient(
 
         return try {
             clientWithTimeout(timeoutMs).newCall(request).execute().use { response ->
-                GpsOAuthClient.checkHttpResponse(response)
+                GpsOAuthClient.checkHttpResponse(response, stageLabel = "fis-install")
                 val body = GpsOAuthClient.readBodyBounded(response).toString(Charsets.UTF_8)
                 val root = json.parseToJsonElement(body).jsonObject
                 val authToken = root["authToken"]?.jsonObject
@@ -307,7 +307,7 @@ class FcmRegisterClient(
                     .build()
 
                 return clientWithTimeout(timeoutMs).newCall(request).execute().use { response ->
-                    GpsOAuthClient.checkHttpResponse(response)
+                    GpsOAuthClient.checkHttpResponse(response, stageLabel = "fcm-register")
                     val body = GpsOAuthClient.readBodyBounded(response).toString(Charsets.UTF_8)
                     val root = json.parseToJsonElement(body) as? JsonObject
                         ?: throw FindHubFailure(FindHubFailureCode.PROTOCOL_ERROR, message = "Invalid FCM registration JSON")

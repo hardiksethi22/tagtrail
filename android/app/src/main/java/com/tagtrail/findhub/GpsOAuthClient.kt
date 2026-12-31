@@ -76,10 +76,10 @@ class GpsOAuthClient(
             .add("droidguard_results", "dummy123")
             .build()
 
-        val parsed = executeFormRequest(body, timeoutMs)
+        val parsed = executeFormRequest(body, timeoutMs, stageLabel = "gpsoauth-exchange")
         val aasToken = parsed["Token"]
         if (aasToken.isNullOrBlank()) {
-            throwGpsOAuthError(parsed)
+            throwGpsOAuthError(parsed, stageLabel = "gpsoauth-exchange")
         }
         val email = parsed["Email"]?.takeIf { it.isNotBlank() }
         return ExchangeTokenResult(aasToken = aasToken, email = email)
@@ -113,10 +113,15 @@ class GpsOAuthClient(
             .add("google_play_services_version", "240913000")
             .build()
 
-        val parsed = executeFormRequest(body, timeoutMs)
+        val stageLabel = when (scope) {
+            NOVA_SCOPE -> "nova-oauth"
+            SPOT_SCOPE -> "spot-oauth"
+            else -> "gpsoauth"
+        }
+        val parsed = executeFormRequest(body, timeoutMs, stageLabel = stageLabel)
         val token = parsed["Auth"]
         if (token.isNullOrBlank()) {
-            throwGpsOAuthError(parsed)
+            throwGpsOAuthError(parsed, stageLabel = stageLabel)
         }
         return token
     }
@@ -149,7 +154,11 @@ class GpsOAuthClient(
         timeoutMs = timeoutMs,
     )
 
-    private fun executeFormRequest(body: FormBody, timeoutMs: Long): Map<String, String> {
+    private fun executeFormRequest(
+        body: FormBody,
+        timeoutMs: Long,
+        stageLabel: String = "gpsoauth",
+    ): Map<String, String> {
         val boundedTimeout = timeoutMs.coerceAtLeast(1_000L)
         val client = httpClient.newBuilder()
             .connectTimeout(boundedTimeout, TimeUnit.MILLISECONDS)
@@ -168,16 +177,25 @@ class GpsOAuthClient(
 
         return try {
             client.newCall(request).execute().use { response ->
-                checkHttpResponse(response)
+                // GoogleAuth returns Error=... (e.g. BadAuthentication, NeedsBrowser) with HTTP 403.
+                if (response.code == 401 || response.code == 403) {
+                    val parsedErr = runCatching {
+                        parseAuthResponse(readBodyBounded(response, MAX_RESPONSE_BYTES).toString(Charsets.UTF_8))
+                    }.getOrDefault(emptyMap())
+                    if (parsedErr.containsKey("Error")) {
+                        throwGpsOAuthError(parsedErr, stageLabel = stageLabel, httpStatus = response.code)
+                    }
+                }
+                checkHttpResponse(response, stageLabel = stageLabel)
                 val raw = readBodyBounded(response, MAX_RESPONSE_BYTES)
                 parseAuthResponse(raw.toString(Charsets.UTF_8))
             }
         } catch (e: FindHubFailure) {
             throw e
         } catch (e: SocketTimeoutException) {
-            throw FindHubFailure(FindHubFailureCode.TIMEOUT, message = "Auth request timed out", cause = e)
+            throw FindHubFailure(FindHubFailureCode.TIMEOUT, message = "$stageLabel timed out", cause = e)
         } catch (e: IOException) {
-            throw FindHubFailure(FindHubFailureCode.NETWORK_UNAVAILABLE, message = "Auth request failed", cause = e)
+            throw FindHubFailure(FindHubFailureCode.NETWORK_UNAVAILABLE, message = "$stageLabel failed", cause = e)
         }
     }
 
@@ -208,7 +226,8 @@ class GpsOAuthClient(
             return result
         }
 
-        fun checkHttpResponse(response: Response) {
+        fun checkHttpResponse(response: Response, stageLabel: String? = null) {
+            val prefix = stageLabel?.takeIf { it.isNotBlank() }?.let { "$it: " }.orEmpty()
             when (response.code) {
                 200 -> return
                 429 -> {
@@ -218,11 +237,24 @@ class GpsOAuthClient(
                         ?.takeIf { it >= 0L }
                         ?.coerceAtMost(86_400L)
                         ?.times(1_000L)
-                    throw FindHubFailure(FindHubFailureCode.RATE_LIMITED, retryAfterMs = delayMs)
+                    throw FindHubFailure(
+                        FindHubFailureCode.RATE_LIMITED,
+                        retryAfterMs = delayMs,
+                        message = "${prefix}HTTP 429",
+                    )
                 }
-                401, 403 -> throw FindHubFailure(FindHubFailureCode.AUTHENTICATION_REQUIRED)
-                in 500..599 -> throw FindHubFailure(FindHubFailureCode.NETWORK_UNAVAILABLE)
-                else -> throw FindHubFailure(FindHubFailureCode.PROTOCOL_ERROR, message = "HTTP ${response.code}")
+                401, 403 -> throw FindHubFailure(
+                    FindHubFailureCode.AUTHENTICATION_REQUIRED,
+                    message = "${prefix}HTTP ${response.code}",
+                )
+                in 500..599 -> throw FindHubFailure(
+                    FindHubFailureCode.NETWORK_UNAVAILABLE,
+                    message = "${prefix}HTTP ${response.code}",
+                )
+                else -> throw FindHubFailure(
+                    FindHubFailureCode.PROTOCOL_ERROR,
+                    message = "${prefix}HTTP ${response.code}",
+                )
             }
         }
 
@@ -247,8 +279,25 @@ class GpsOAuthClient(
             return output.toByteArray()
         }
 
-        private fun throwGpsOAuthError(parsed: Map<String, String>): Nothing {
-            val error = parsed["Error"].orEmpty().trim().lowercase()
+        private val SAFE_ERROR_TOKEN = Regex("^[A-Za-z0-9_.-]{1,48}$")
+
+        private fun sanitizeAuthErrorCode(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            return if (SAFE_ERROR_TOKEN.matches(trimmed)) trimmed else null
+        }
+
+        private fun throwGpsOAuthError(
+            parsed: Map<String, String>,
+            stageLabel: String = "gpsoauth",
+            httpStatus: Int? = null,
+        ): Nothing {
+            val rawCode = sanitizeAuthErrorCode(parsed["Error"])
+            val error = rawCode.orEmpty().lowercase()
+            val message = buildList {
+                add(stageLabel)
+                if (httpStatus != null) add("HTTP $httpStatus")
+                if (rawCode != null) add(rawCode)
+            }.joinToString(": ")
             if (
                 "ratelimit" in error ||
                 "rate_limit" in error ||
@@ -257,12 +306,12 @@ class GpsOAuthClient(
                 "toomany" in error ||
                 "limitexceeded" in error
             ) {
-                throw FindHubFailure(FindHubFailureCode.RATE_LIMITED)
+                throw FindHubFailure(FindHubFailureCode.RATE_LIMITED, message = message)
             }
             if (error in setOf("serviceunavailable", "servererror", "internalerror", "networkerror", "temporarily_unavailable")) {
-                throw FindHubFailure(FindHubFailureCode.NETWORK_UNAVAILABLE)
+                throw FindHubFailure(FindHubFailureCode.NETWORK_UNAVAILABLE, message = message)
             }
-            throw FindHubFailure(FindHubFailureCode.AUTHENTICATION_REQUIRED)
+            throw FindHubFailure(FindHubFailureCode.AUTHENTICATION_REQUIRED, message = message)
         }
 
         fun defaultAuthHttpClient(): OkHttpClient {

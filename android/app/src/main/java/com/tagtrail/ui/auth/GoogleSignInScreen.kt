@@ -3,10 +3,12 @@ package com.tagtrail.ui.auth
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -94,22 +96,30 @@ private const val ACCOUNTS_HOST = "accounts.google.com"
 private const val MYACCOUNT_HOST = "myaccount.google.com"
 private const val WEB_MESSAGE_OBJECT_NAME = "tagtrailAuthChannel"
 private const val JS_INTERFACE_NAME = "tagtrailAuth"
-private val ALLOWED_AUTH_ORIGINS = setOf(
+private val ALLOWED_AUTH_ORIGIN_RULES = setOf(
     "https://$ACCOUNTS_HOST",
+    "https://*.$ACCOUNTS_HOST",
     "https://$MYACCOUNT_HOST",
+    "https://*.$MYACCOUNT_HOST",
 )
 private val OAUTH_COOKIE_URLS = listOf(
     "https://accounts.google.com",
-    "https://.accounts.google.com",
+    "https://accounts.google.com/EmbeddedSetup",
+    "https://accounts.google.com/o/android/auth",
     "https://google.com",
-    "https://.google.com",
     "https://$MYACCOUNT_HOST",
 )
 
 private const val VAULT_BRIDGE_JS = """
 (function() {
     if (window !== window.top) return;
-    if (window.location.origin !== "https://accounts.google.com") return;
+    if (window.location.protocol !== "https:") return;
+    var host = (window.location.hostname || "").toLowerCase();
+    var allowed = host === "accounts.google.com" ||
+        host === "myaccount.google.com" ||
+        host.endsWith(".accounts.google.com") ||
+        host.endsWith(".myaccount.google.com");
+    if (!allowed) return;
     if (window.__tagtrailBridgeInstalled) return;
     window.__tagtrailBridgeInstalled = true;
     function serializeVaultKeys(value) {
@@ -122,7 +132,13 @@ private const val VAULT_BRIDGE_JS = """
     }
     function send(type, vaultKeys) {
         try {
-            if (window !== window.top || window.location.origin !== "https://accounts.google.com") return;
+            if (window !== window.top || window.location.protocol !== "https:") return;
+            var curHost = (window.location.hostname || "").toLowerCase();
+            var curAllowed = curHost === "accounts.google.com" ||
+                curHost === "myaccount.google.com" ||
+                curHost.endsWith(".accounts.google.com") ||
+                curHost.endsWith(".myaccount.google.com");
+            if (!curAllowed) return;
             var serialized = serializeVaultKeys(vaultKeys);
             var payload = JSON.stringify({ type: type, vaultKeys: serialized });
             if (window.tagtrailAuthChannel && typeof window.tagtrailAuthChannel.postMessage === "function") {
@@ -184,47 +200,82 @@ private enum class AuthStep(val index: Int) {
     COMPLETING(3),
 }
 
-private fun isMyAccountHost(host: String?): Boolean {
-    if (host.isNullOrBlank()) return false
-    val normalized = host.lowercase()
-    return normalized == MYACCOUNT_HOST || normalized.endsWith(".$MYACCOUNT_HOST")
+internal object GoogleAuthNavigation {
+    private val REGIONAL_GOOGLE_HOST_REGEX =
+        Regex("""^(?:(?:accounts|myaccount|www)\.)?google\.(?:[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$""")
+    private val REGIONAL_MYACCOUNT_HOST_REGEX =
+        Regex("""^myaccount\.google\.(?:[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$""")
+
+    fun isTrustedBridgeHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val normalized = host.lowercase()
+        return normalized == ACCOUNTS_HOST ||
+            normalized.endsWith(".$ACCOUNTS_HOST") ||
+            normalized == MYACCOUNT_HOST ||
+            normalized.endsWith(".$MYACCOUNT_HOST")
+    }
+
+    fun isTrustedBridgeOrigin(scheme: String?, host: String?, port: Int): Boolean {
+        if (scheme?.lowercase() != "https") return false
+        if (port != -1 && port != 443) return false
+        return isTrustedBridgeHost(host)
+    }
+
+    fun isMyAccountHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val normalized = host.lowercase()
+        return normalized == MYACCOUNT_HOST ||
+            normalized.endsWith(".$MYACCOUNT_HOST") ||
+            REGIONAL_MYACCOUNT_HOST_REGEX.matches(normalized)
+    }
+
+    fun isAllowedGoogleAuthHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val normalized = host.lowercase()
+        return normalized == "google.com" ||
+            normalized.endsWith(".google.com") ||
+            normalized == "accounts.youtube.com" ||
+            normalized == "consent.youtube.com" ||
+            REGIONAL_GOOGLE_HOST_REGEX.matches(normalized)
+    }
+
+    fun isAllowedMainFrameParts(scheme: String?, host: String?, port: Int, userInfo: String? = null): Boolean {
+        if (scheme?.lowercase() != "https") return false
+        if (port != -1 && port != 443) return false
+        if (!userInfo.isNullOrEmpty()) return false
+        return isAllowedGoogleAuthHost(host)
+    }
+
+    fun extractOAuthTokenFromCookieHeader(rawCookies: String?): String? {
+        if (rawCookies.isNullOrBlank()) return null
+        for (entry in rawCookies.split(";")) {
+            val trimmed = entry.trim()
+            if (!trimmed.startsWith("oauth_token=")) continue
+            val value = trimmed
+                .substringAfter("oauth_token=")
+                .trim()
+                .removeSurrounding("\"")
+                .trim()
+            if (value.isNotEmpty()) return value
+        }
+        return null
+    }
 }
 
-private fun isExactAccountsHost(host: String?): Boolean {
-    return host?.lowercase() == ACCOUNTS_HOST
-}
+private fun isMyAccountHost(host: String?): Boolean =
+    GoogleAuthNavigation.isMyAccountHost(host)
+
+private fun isTrustedBridgeHost(host: String?): Boolean =
+    GoogleAuthNavigation.isTrustedBridgeHost(host)
 
 private fun isAllowedAuthOrigin(origin: Uri?): Boolean {
     if (origin == null) return false
-    val scheme = origin.scheme?.lowercase() ?: return false
-    val host = origin.host?.lowercase() ?: return false
-    val port = origin.port
-    if (scheme != "https" || (port != -1 && port != 443)) return false
-    return host == ACCOUNTS_HOST || host == MYACCOUNT_HOST
-}
-
-private fun isExactAccountsOrigin(origin: Uri?): Boolean {
-    if (origin == null) return false
-    val scheme = origin.scheme?.lowercase() ?: return false
-    val host = origin.host?.lowercase() ?: return false
-    val port = origin.port
-    return scheme == "https" && host == ACCOUNTS_HOST && (port == -1 || port == 443)
-}
-
-private fun isAllowedGoogleAuthHost(host: String?): Boolean {
-    if (host.isNullOrBlank()) return false
-    val normalized = host.lowercase()
-    return normalized == ACCOUNTS_HOST ||
-        isMyAccountHost(normalized) ||
-        normalized == "accounts.youtube.com" ||
-        normalized == "gds.google.com" ||
-        normalized == "consent.google.com"
+    return GoogleAuthNavigation.isTrustedBridgeOrigin(origin.scheme, origin.host, origin.port)
 }
 
 private fun isAllowedMainFrameUri(uri: Uri?): Boolean {
     if (uri == null) return false
-    if (uri.scheme?.lowercase() != "https") return false
-    return isAllowedGoogleAuthHost(uri.host)
+    return GoogleAuthNavigation.isAllowedMainFrameParts(uri.scheme, uri.host, uri.port, uri.userInfo)
 }
 
 private fun extractOAuthTokenFromCookies(
@@ -232,13 +283,7 @@ private fun extractOAuthTokenFromCookies(
     urls: List<String>,
 ): String? {
     for (url in urls) {
-        val rawCookies = cookieManager.getCookie(url) ?: continue
-        val token = rawCookies
-            .split(";")
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("oauth_token=") }
-            ?.substringAfter("oauth_token=")
-            ?.trim()
+        val token = GoogleAuthNavigation.extractOAuthTokenFromCookieHeader(cookieManager.getCookie(url))
         if (!token.isNullOrBlank()) return token
     }
     return null
@@ -659,12 +704,12 @@ fun GoogleSignInScreen(
                                             Uri.parse(webViewRef?.url.orEmpty())
                                         }.getOrNull()
                                         val currentHost = currentUri?.host ?: authState.lastHost
-                                        val fromAccounts = if (origin != null) {
-                                            isExactAccountsOrigin(origin)
+                                        val trustedBridge = if (origin != null) {
+                                            isAllowedAuthOrigin(origin)
                                         } else {
-                                            isExactAccountsHost(currentHost)
+                                            isTrustedBridgeHost(currentHost)
                                         }
-                                        if (!fromAccounts) return@post
+                                        if (!trustedBridge) return@post
 
                                         when (type) {
                                             "vaultKeys" -> {
@@ -854,7 +899,7 @@ private fun createAuthWebView(
         WebViewCompat.addWebMessageListener(
             webView,
             WEB_MESSAGE_OBJECT_NAME,
-            ALLOWED_AUTH_ORIGINS,
+            ALLOWED_AUTH_ORIGIN_RULES,
         ) { _, message, sourceOrigin, isMainFrame, _ ->
             if (!isMainFrame || !isAllowedAuthOrigin(sourceOrigin)) return@addWebMessageListener
             val raw = message.data ?: return@addWebMessageListener
@@ -869,7 +914,7 @@ private fun createAuthWebView(
         }
     } else {
         // Fallback strictly for older WebViews lacking WEB_MESSAGE_LISTENER.
-        // JS enforces window === window.top && location.origin, and native verifies main-frame URL.
+        // JS enforces window === window.top && location.protocol/hostname, and native verifies main-frame host.
         webView.addJavascriptInterface(
             TagTrailAuthBridge { type, vaultKeys ->
                 onBridgeEvent(type, vaultKeys, null)
@@ -884,7 +929,7 @@ private fun createAuthWebView(
         WebViewCompat.addDocumentStartJavaScript(
             webView,
             VAULT_BRIDGE_JS,
-            setOf("https://$ACCOUNTS_HOST"),
+            ALLOWED_AUTH_ORIGIN_RULES,
         )
     }
 
@@ -911,7 +956,7 @@ private fun createAuthWebView(
             val host = uri?.host
             onHostChanged(host)
             // Safe fallback when DOCUMENT_START_SCRIPT isn't available on older WebView builds
-            if (!supportsDocumentStartScript && isExactAccountsHost(host)) {
+            if (!supportsDocumentStartScript && isTrustedBridgeHost(host)) {
                 view?.evaluateJavascript(VAULT_BRIDGE_JS, null)
             }
             inspectOAuthToken(uri)
@@ -922,7 +967,7 @@ private fun createAuthWebView(
             val uri = runCatching { Uri.parse(url.orEmpty()) }.getOrNull()
             val host = uri?.host
             onHostChanged(host)
-            if (isExactAccountsHost(host)) {
+            if (isTrustedBridgeHost(host)) {
                 if (!supportsDocumentStartScript) {
                     view?.evaluateJavascript(VAULT_BRIDGE_JS, null)
                 }
@@ -978,9 +1023,23 @@ private fun createAuthWebView(
             val code = error?.errorCode ?: return
             // Ignore aborted/cancelled loads during intentional redirects
             if (code == ERROR_UNKNOWN) return
+            val host = request.url?.host?.takeIf { it.isNotBlank() } ?: "Google sign-in page"
             val desc = error.description?.toString()?.takeIf { it.isNotBlank() }
-                ?: "Could not load Google sign-in page."
-            onMainFrameError(desc)
+                ?: "error $code"
+            onMainFrameError("Could not load $host ($desc).")
+        }
+
+        override fun onReceivedSslError(
+            view: WebView?,
+            handler: SslErrorHandler?,
+            error: SslError?,
+        ) {
+            handler?.cancel()
+            val host = runCatching { Uri.parse(error?.url.orEmpty()).host }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: "Google sign-in"
+            onMainFrameError("Secure connection verification failed for $host.")
         }
     }
 

@@ -1,5 +1,6 @@
 package com.tagtrail
 
+import com.tagtrail.findhub.FcmRegisterClient
 import com.tagtrail.findhub.FindHubFailure
 import com.tagtrail.findhub.FindHubFailureCode
 import com.tagtrail.findhub.FindHubProtos
@@ -137,6 +138,58 @@ class FindHubClientsTest {
         val ownerOnly = SecretsJsonImporter.parse(buildSecretsJson(sharedKeyField = null))
         assertTrue(ownerOnly.isFailure)
         assertEquals(FindHubFailureCode.AUTHENTICATION_REQUIRED, (ownerOnly.exceptionOrNull() as FindHubFailure).code)
+
+        // Padded Base64url keys generated directly by FcmRegisterClient validate cleanly.
+        val generatedKeys = FcmRegisterClient().generateWebPushKeys()
+        val generatedKeysJson = """{
+            "public": "${generatedKeys.public}",
+            "private": "${generatedKeys.private}",
+            "secret": "${generatedKeys.secret}"
+        }"""
+        val withGenerated = SecretsJsonImporter.parse(buildSecretsJson(keysBlock = generatedKeysJson))
+        assertTrue(withGenerated.isSuccess)
+    }
+
+    @Test
+    fun gpsOAuthClientParsesErrorCodesOnHttp403WithoutLeakingSecrets() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403).setBody("Error=RateLimitExceeded\nToken=secret-tok\n"))
+            server.enqueue(MockResponse().setResponseCode(403).setBody("Error=NeedsBrowser\nEmail=user@example.invalid\n"))
+            server.enqueue(MockResponse().setResponseCode(403).setBody("Error=bad value with spaces!\n"))
+            server.start()
+
+            val client = GpsOAuthClient(
+                authUrl = server.url("/auth").toString(),
+                httpClient = OkHttpClient(),
+            )
+            try {
+                client.exchangeToken("u@example.invalid", "oauth-1", "12345")
+                fail("Expected RATE_LIMITED")
+            } catch (e: FindHubFailure) {
+                assertEquals(FindHubFailureCode.RATE_LIMITED, e.code)
+                assertTrue(e.message.orEmpty().contains("gpsoauth-exchange"))
+                assertTrue(e.message.orEmpty().contains("HTTP 403"))
+                assertTrue(e.message.orEmpty().contains("RateLimitExceeded"))
+                assertFalse(e.message.orEmpty().contains("secret-tok"))
+            }
+
+            try {
+                client.exchangeToken("u@example.invalid", "oauth-2", "12345")
+                fail("Expected AUTHENTICATION_REQUIRED")
+            } catch (e: FindHubFailure) {
+                assertEquals(FindHubFailureCode.AUTHENTICATION_REQUIRED, e.code)
+                assertTrue(e.message.orEmpty().contains("NeedsBrowser"))
+                assertFalse(e.message.orEmpty().contains("example.invalid"))
+            }
+
+            try {
+                client.performNovaOAuth("u@example.invalid", "aas-tok", "12345")
+                fail("Expected AUTHENTICATION_REQUIRED")
+            } catch (e: FindHubFailure) {
+                assertEquals(FindHubFailureCode.AUTHENTICATION_REQUIRED, e.code)
+                assertEquals("nova-oauth: HTTP 403", e.message)
+            }
+        }
     }
 
     @Test
@@ -240,8 +293,12 @@ class FindHubClientsTest {
             assertEquals("gzip", req.getHeader("Grpc-Accept-Encoding"))
             assertArrayEquals(SpotClient.frameGrpc(requestProto), req.body.readByteArray())
 
-            assertFailureCode(FindHubFailureCode.AUTHENTICATION_REQUIRED) {
+            try {
                 client.postUnary(SpotClient.METHOD_GET_EID_INFO, "spot-tok", requestProto)
+                fail("Expected AUTHENTICATION_REQUIRED")
+            } catch (e: FindHubFailure) {
+                assertEquals(FindHubFailureCode.AUTHENTICATION_REQUIRED, e.code)
+                assertEquals("spot-grpc: gRPC status 16", e.message)
             }
             assertFailureCode(FindHubFailureCode.RATE_LIMITED) {
                 client.postUnary(SpotClient.METHOD_GET_EID_INFO, "spot-tok", requestProto)

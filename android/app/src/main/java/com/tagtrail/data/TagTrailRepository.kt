@@ -1039,7 +1039,7 @@ class TagTrailRepository(
         }
         _uiState.update { it.copy(connectionState = targetState) }
         emitNotice(
-            humanErrorMessage(error),
+            humanErrorMessage(error, includeDiagnostic = true),
             isError = true,
             needsReconnect = failure?.code == FindHubFailureCode.AUTHENTICATION_REQUIRED ||
                 failure?.code == FindHubFailureCode.CREDENTIALS_LOCKED,
@@ -1059,20 +1059,32 @@ class TagTrailRepository(
         emitNotice(humanErrorMessage(error), isError = true, needsReconnect = needsReconnect)
     }
 
-    private fun humanErrorMessage(error: Throwable): String = when ((error as? FindHubFailure)?.code) {
-        FindHubFailureCode.AUTHENTICATION_REQUIRED -> "Google sign-in expired or was rejected. Reconnect to continue."
-        FindHubFailureCode.CREDENTIALS_LOCKED -> "Stored credentials could not be unlocked. Reconnect your Google account."
-        FindHubFailureCode.UNSUPPORTED_DEVICE -> "This tracker is not available on the connected account."
-        FindHubFailureCode.RATE_LIMITED -> {
-            val waitMs = (error as? FindHubFailure)?.retryAfterMs
-            val waitSec = waitMs?.let { ceil(it / 1000.0).toInt().coerceAtLeast(1) }
-            if (waitSec != null) "Cooling down. Try again in ${waitSec}s." else "Google rate-limited requests. Try again shortly."
+    private fun humanErrorMessage(error: Throwable, includeDiagnostic: Boolean = false): String {
+        val failure = error as? FindHubFailure
+        val base = when (failure?.code) {
+            FindHubFailureCode.AUTHENTICATION_REQUIRED -> "Google sign-in expired or was rejected. Reconnect to continue."
+            FindHubFailureCode.CREDENTIALS_LOCKED -> "Stored credentials could not be unlocked. Reconnect your Google account."
+            FindHubFailureCode.UNSUPPORTED_DEVICE -> "This tracker is not available on the connected account."
+            FindHubFailureCode.RATE_LIMITED -> {
+                val waitMs = failure.retryAfterMs
+                val waitSec = waitMs?.let { ceil(it / 1000.0).toInt().coerceAtLeast(1) }
+                if (waitSec != null) "Cooling down. Try again in ${waitSec}s." else "Google rate-limited requests. Try again shortly."
+            }
+            FindHubFailureCode.NETWORK_UNAVAILABLE -> "Network unavailable. Check your connection and try again."
+            FindHubFailureCode.TIMEOUT -> "Timed out waiting for a tracker update."
+            FindHubFailureCode.DECRYPTION_ERROR -> "Could not decrypt tracker encryption keys or location reports."
+            FindHubFailureCode.PROTOCOL_ERROR -> "Unexpected response from Google Find Hub."
+            else -> "Operation failed. Please try again."
         }
-        FindHubFailureCode.NETWORK_UNAVAILABLE -> "Network unavailable. Check your connection and try again."
-        FindHubFailureCode.TIMEOUT -> "Timed out waiting for a tracker update."
-        FindHubFailureCode.DECRYPTION_ERROR -> "Could not decrypt tracker encryption keys or location reports."
-        FindHubFailureCode.PROTOCOL_ERROR -> "Unexpected response from Google Find Hub."
-        else -> "Operation failed. Please try again."
+        val detail = if (includeDiagnostic) sanitizeNoticeDetail(failure?.message) else null
+        return if (detail != null && detail != failure?.code?.wireCode) "$base ($detail)" else base
+    }
+
+    private fun sanitizeNoticeDetail(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || '@' in trimmed) return null
+        if (!SAFE_DIAGNOSTIC_REGEX.matches(trimmed)) return null
+        return trimmed.take(80)
     }
 
     private fun emitNotice(message: String, isError: Boolean, needsReconnect: Boolean = false) {
@@ -1125,6 +1137,7 @@ class TagTrailRepository(
         private const val DAY_MS = 86_400_000L
         private const val MAX_LOADED_OBSERVATIONS = 5_000
         private const val MAX_MAP_POINTS = 2_000
+        private val SAFE_DIAGNOSTIC_REGEX = Regex("""^[A-Za-z0-9_.:/\- ]+$""")
 
         fun movementLastSightingKey(deviceId: String): String = "movement_last_sighting:$deviceId"
         fun movementLastTimeKey(deviceId: String): String = "movement_last_time:$deviceId"
