@@ -389,10 +389,12 @@
   }
 
   function tileUrl(layer, z, x, y) {
-    if (layer === "dark") return `https://basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-    if (layer === "light") return `https://basemaps.cartocdn.com/light_all/${z}/${x}/${y}.png`;
+    if (layer === "dark") return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+    if (layer === "dark_labels") return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
+    if (layer === "light") return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+    if (layer === "light_labels") return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
     if (layer === "imagery") return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
-    if (layer === "labels") return `https://basemaps.cartocdn.com/light_only_labels/${z}/${x}/${y}.png`;
+    if (layer === "labels") return `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
     return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
   }
 
@@ -417,8 +419,8 @@
     const node = el("map-attribution");
     if (!node) return;
     if (state.mapStyle === "imagery") node.textContent = "© Esri, Maxar, Earthstar Geographics";
-    else if (state.mapStyle === "hybrid") node.textContent = "© Esri · © OpenStreetMap · © CARTO";
-    else node.textContent = "© OpenStreetMap · © CARTO";
+    else if (state.mapStyle === "hybrid") node.textContent = "© Esri, Maxar · Boundaries & Places";
+    else node.textContent = "© Esri, HERE, Garmin · © OpenStreetMap contributors";
   }
 
   function resizeCanvas() {
@@ -444,7 +446,8 @@
     ctx.fillStyle = cssVar("--canvas", isDark ? "#101113" : "#F5F5F7");
     ctx.fillRect(0, 0, w, h);
 
-    const z = Math.max(1, Math.min(18, Math.round(state.map.zoom)));
+    const maxZoomForStyle = state.mapStyle === "standard" ? 16 : 18;
+    const z = Math.max(1, Math.min(maxZoomForStyle, Math.round(state.map.zoom)));
     const scale = Math.pow(2, state.map.zoom - z);
     const tileSize = 256 * scale;
     const cx = lonToX(state.map.lon, state.map.zoom);
@@ -457,6 +460,7 @@
     const y1 = Math.floor((cy + h / 2) / tileSize);
 
     const baseLayer = state.mapStyle === "standard" ? (isDark ? "dark" : "light") : "imagery";
+    const overlayLayer = state.mapStyle === "standard" ? (isDark ? "dark_labels" : "light_labels") : (state.mapStyle === "hybrid" ? "labels" : null);
     const hairline = cssVar("--hairline", "rgba(128,128,128,0.12)");
     for (let tx = x0; tx <= x1; tx++) {
       for (let ty = y0; ty <= y1; ty++) {
@@ -471,8 +475,8 @@
           ctx.strokeStyle = hairline;
           ctx.strokeRect(px, py, tileSize, tileSize);
         }
-        if (state.mapStyle === "hybrid") {
-          const labelTile = getTile("labels", z, wrappedX, ty);
+        if (overlayLayer) {
+          const labelTile = getTile(overlayLayer, z, wrappedX, ty);
           if (labelTile.ready) ctx.drawImage(labelTile.img, px, py, tileSize + 0.5, tileSize + 0.5);
         }
       }
