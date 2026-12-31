@@ -4,37 +4,33 @@ import TagTrailCore
 
 // MARK: - Design System ("Survey Atlas")
 
-/// TagTrail's topographic-almanac light and dark palette.
-/// Warm mineral stone neutrals in light ("Vellum & Survey Ink"), obsidian charcoal
-/// in dark ("Obsidian Chartroom"), Maritime Cobalt primary accent, and burnished
-/// sienna landmark color distinct from amber warnings. Every ink/surface pair is
-/// verified >= 5.1:1 (exceeding WCAG AA 4.5:1) in both appearances.
+/// Adaptive neutral surfaces with distinct colors for actions and landmarks.
 enum TrailStyle {
     // MARK: Surfaces
 
     static let canvas = dynamic(
-        light: hex(0xF4F2ED),
-        dark: hex(0x121311)
+        light: hex(0xF5F5F7),
+        dark: hex(0x101113)
     )
 
     static let surface = dynamic(
-        light: hex(0xFCFBFA),
-        dark: hex(0x1B1C19)
+        light: hex(0xFFFFFF),
+        dark: hex(0x1C1C1E)
     )
 
     static let surfaceSubtle = dynamic(
-        light: hex(0xEAE7E0),
-        dark: hex(0x242621)
+        light: hex(0xE8E8ED),
+        dark: hex(0x2C2C2E)
     )
 
     static let border = dynamic(
-        light: hex(0xD7D2C8),
-        dark: hex(0x31342E)
+        light: hex(0xD2D2D7),
+        dark: hex(0x38383A)
     )
 
     static let borderStrong = dynamic(
-        light: hex(0xBDB6A9),
-        dark: hex(0x454840)
+        light: hex(0xB8B8BE),
+        dark: hex(0x515154)
     )
 
     /// Subtle top-edge highlight for floating glass/material chrome.

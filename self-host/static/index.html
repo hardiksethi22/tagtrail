@@ -13,14 +13,15 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <div>
           <h1>TagTrail</h1>
-          <p class="muted">Private self-hosted instance</p>
+          <p class="muted">Your private tracker workspace</p>
         </div>
       </div>
+      <p class="muted">Enter your access token to view your devices and their reported locations.</p>
       <label class="field">
         <span>Access token</span>
         <input id="login-token" type="password" autocomplete="current-password" placeholder="Paste TAGTRAIL_ACCESS_TOKEN" required>
       </label>
-      <p id="login-error" class="error-text" hidden></p>
+      <p id="login-error" class="error-text" role="alert" hidden></p>
       <button type="submit" class="btn btn-primary">Unlock Workspace</button>
     </form>
   </div>
@@ -35,7 +36,7 @@
         <button id="open-connections" class="btn btn-ghost btn-sm" type="button">Accounts</button>
       </header>
 
-      <div id="device-list" class="device-list" role="listbox" aria-label="Tracked devices"></div>
+      <div id="device-list" class="device-list" role="region" aria-label="Tracked devices"></div>
 
       <footer class="sidebar-footer">
         <a id="export-csv" class="btn btn-ghost btn-sm" href="/api/export.csv">Export CSV</a>
@@ -48,11 +49,11 @@
         <canvas id="map-canvas" class="map-canvas" aria-label="Tracker location map"></canvas>
 
         <div class="map-top-controls">
-          <div class="window-pills" role="tablist" aria-label="History window">
-            <button data-window="1h" class="pill" type="button">1h</button>
-            <button data-window="24h" class="pill is-active" type="button">24h</button>
-            <button data-window="7d" class="pill" type="button">7d</button>
-            <button data-window="all" class="pill" type="button">All</button>
+          <div class="window-pills" role="group" aria-label="History window">
+            <button data-window="1h" class="pill" type="button" aria-pressed="false">1h</button>
+            <button data-window="24h" class="pill is-active" type="button" aria-pressed="true">24h</button>
+            <button data-window="7d" class="pill" type="button" aria-pressed="false">7d</button>
+            <button data-window="all" class="pill" type="button" aria-pressed="false">All</button>
           </div>
           <div class="zoom-controls">
             <button id="zoom-in" class="btn btn-surface btn-sm" type="button" aria-label="Zoom in">+</button>
@@ -76,7 +77,7 @@
           </div>
         </section>
 
-        <p id="status-toast" class="status-toast" hidden></p>
+        <p id="status-toast" class="status-toast" role="status" hidden></p>
       </div>
 
       <section class="timeline-pane">

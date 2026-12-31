@@ -161,6 +161,16 @@ class CoreLogicTest {
     }
 
     @Test
+    fun reportTimeDistinguishesProviderTimeFromIngestionTime() {
+        val now = baseMs + 300_000L
+        val report = geoSighting("report", 1.0, 2.0, baseMs)
+        val recorded = report.copy(providerTimestampMs = null, ingestedAtMs = now - 120_000L)
+
+        assertEquals("Reported 5m ago", Formatters.reportRelativeTime(report, now))
+        assertEquals("Recorded 2m ago", Formatters.reportRelativeTime(recorded, now))
+    }
+
+    @Test
     fun formattersRelativeTimeIncludesYearAfterSevenDaysAndAccuracyGuards() {
         val now = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
             set(2026, Calendar.JUNE, 20, 12, 0, 0)

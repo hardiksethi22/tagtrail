@@ -12,6 +12,8 @@
   };
 
   const el = (id) => document.getElementById(id);
+  let sightingsRequest = 0;
+  let sessionGeneration = 0;
 
   function toast(msg) {
     const node = el("status-toast");
@@ -22,6 +24,7 @@
   }
 
   async function api(path, opts = {}) {
+    const requestSession = sessionGeneration;
     const res = await fetch(path, {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
@@ -29,7 +32,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== "/api/login") {
-      showLogin();
+      if (requestSession === sessionGeneration) showLogin();
       throw new Error("Please unlock your workspace.");
     }
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -37,8 +40,25 @@
   }
 
   function showLogin() {
+    sessionGeneration++;
+    sightingsRequest++;
+    state.devices = [];
+    state.selectedId = null;
+    state.sightings = [];
+    state.map = { lat: 20, lon: 0, zoom: 2, dragging: false, lastX: 0, lastY: 0 };
+    state.tiles.clear();
     el("login-screen").hidden = false;
     el("app").hidden = true;
+    el("device-list").replaceChildren();
+    el("sighting-list").replaceChildren();
+    el("sighting-count").textContent = "0";
+    el("hero-card").hidden = true;
+    el("status-toast").hidden = true;
+    el("apple-email").value = "";
+    el("apple-password").value = "";
+    el("apple-2fa-code").value = "";
+    el("apple-2fa-form").hidden = true;
+    if (el("connections-dialog").open) el("connections-dialog").close();
   }
 
   function showApp() {
@@ -48,12 +68,17 @@
   }
 
   function relTime(ms) {
-    if (!ms) return "No sightings";
+    if (ms == null) return "No sightings";
     const diff = Math.max(0, Math.round((Date.now() - ms) / 1000));
     if (diff < 60) return "just now";
     if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
     if (diff < 86400) return `${Math.round(diff / 3600)}h ago`;
     return `${Math.round(diff / 86400)}d ago`;
+  }
+
+  function sightingTime(sighting) {
+    const hasProviderTime = sighting.provider_timestamp_ms != null;
+    return `${hasProviderTime ? "Reported" : "Recorded"} ${relTime(sighting.provider_timestamp_ms ?? sighting.ingested_at_ms)}`;
   }
 
   function formatCoord(lat, lon) {
@@ -268,8 +293,8 @@
     const latest = state.sightings[0];
     el("hero-meta").textContent = latest
       ? (latest.kind === "geographic"
-          ? `${formatCoord(latest.latitude, latest.longitude)} · ${relTime(latest.provider_timestamp_ms || latest.ingested_at_ms)}`
-          : `${latest.semantic_label} · ${relTime(latest.provider_timestamp_ms || latest.ingested_at_ms)}`)
+          ? `${formatCoord(latest.latitude, latest.longitude)} · ${sightingTime(latest)}`
+          : `${latest.semantic_label} · ${sightingTime(latest)}`)
       : "No sightings in this window";
     const isAirTag = d.id.startsWith("airtag:");
     const isApple = d.profile_id === "apple-profile";
@@ -278,7 +303,7 @@
     el("export-csv").href = `/api/export.csv?device_id=${encodeURIComponent(d.id)}`;
   }
 
-  function renderSightings() {
+  function renderSightings(emptyMessage = "No sightings recorded in this window.") {
     const list = el("sighting-list");
     list.replaceChildren();
     el("sighting-count").textContent = String(state.sightings.length);
@@ -286,7 +311,7 @@
       const p = document.createElement("p");
       p.className = "muted";
       p.style.padding = "8px";
-      p.textContent = "No sightings recorded in this window.";
+      p.textContent = emptyMessage;
       list.appendChild(p);
       return;
     }
@@ -300,7 +325,7 @@
         : s.semantic_label;
       const when = document.createElement("span");
       when.className = "muted mono";
-      when.textContent = relTime(s.provider_timestamp_ms || s.ingested_at_ms);
+      when.textContent = sightingTime(s);
       row.append(primary, when);
       list.appendChild(row);
     });
@@ -309,38 +334,71 @@
   async function selectDevice(id) {
     state.selectedId = id;
     renderDevices();
-    await loadSightings();
-    fitTrail();
+    clearSightings();
+    try {
+      await loadSightings();
+      fitTrail();
+    } catch (err) {
+      toast(`Could not load sightings: ${err.message}`);
+    }
+  }
+
+  function clearSightings() {
+    state.sightings = [];
+    renderHero();
+    renderSightings(state.selectedId ? "Loading sightings…" : undefined);
+    if (state.selectedId) el("hero-meta").textContent = "Loading sightings…";
+    drawMap();
   }
 
   async function loadDevices() {
+    const session = sessionGeneration;
     const data = await api("/api/devices");
+    if (session !== sessionGeneration) return;
+    const previousSelectedId = state.selectedId;
     state.devices = data.devices || [];
     if (!state.selectedId && state.devices.length) state.selectedId = state.devices[0].id;
     else if (state.selectedId && !state.devices.some((d) => d.id === state.selectedId)) {
       state.selectedId = state.devices[0]?.id || null;
     }
     renderDevices();
+    if (state.selectedId !== previousSelectedId) {
+      clearSightings();
+    }
     if (state.selectedId) {
       await loadSightings();
       fitTrail();
     } else {
-      renderHero();
-      renderSightings();
+      await loadSightings();
       drawMap();
     }
   }
 
   async function loadSightings() {
+    const request = ++sightingsRequest;
     if (!state.selectedId) { state.sightings = []; renderHero(); renderSightings(); return; }
-    const data = await api(`/api/sightings?device_id=${encodeURIComponent(state.selectedId)}&window=${encodeURIComponent(state.window)}`);
+    const deviceId = state.selectedId;
+    let data;
+    try {
+      data = await api(`/api/sightings?device_id=${encodeURIComponent(deviceId)}&window=${encodeURIComponent(state.window)}`);
+    } catch (err) {
+      if (request !== sightingsRequest) return;
+      if (!state.sightings.length && !el("app").hidden) {
+        el("hero-meta").textContent = "Could not load sightings.";
+        renderSightings("Could not load sightings.");
+      }
+      throw err;
+    }
+    if (request !== sightingsRequest) return;
     state.sightings = data.sightings || [];
     renderHero();
     renderSightings();
   }
 
   async function loadStatus() {
+    const session = sessionGeneration;
     const st = await api("/api/status");
+    if (session !== sessionGeneration) return;
     el("google-status").textContent = st.google_connected
       ? `Connected (${st.google_email || "Google Find Hub"})`
       : "Not connected — import secrets.json";
@@ -387,18 +445,28 @@
       el("login-error").hidden = true;
       try {
         await api("/api/login", { method: "POST", body: JSON.stringify({ token: el("login-token").value }) });
-        el("login-token").value = "";
-        showApp();
-        await Promise.all([loadStatus(), loadDevices()]);
       } catch (err) {
         el("login-error").textContent = err.message;
         el("login-error").hidden = false;
+        return;
+      }
+      el("login-token").value = "";
+      showApp();
+      const session = sessionGeneration;
+      try {
+        await Promise.all([loadStatus(), loadDevices()]);
+      } catch (err) {
+        if (session === sessionGeneration && !el("app").hidden) toast(`Could not load workspace: ${err.message}`);
       }
     });
 
     el("logout-btn").addEventListener("click", async () => {
-      await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {});
-      showLogin();
+      try {
+        await api("/api/logout", { method: "POST", body: "{}" });
+        showLogin();
+      } catch (err) {
+        if (!el("app").hidden) toast(`Could not lock workspace: ${err.message}`);
+      }
     });
 
     el("open-connections").addEventListener("click", async () => {
@@ -525,11 +593,20 @@
 
     document.querySelectorAll(".window-pills .pill").forEach((pill) => {
       pill.addEventListener("click", async () => {
-        document.querySelectorAll(".window-pills .pill").forEach((p) => p.classList.remove("is-active"));
+        document.querySelectorAll(".window-pills .pill").forEach((p) => {
+          p.classList.remove("is-active");
+          p.setAttribute("aria-pressed", "false");
+        });
         pill.classList.add("is-active");
+        pill.setAttribute("aria-pressed", "true");
         state.window = pill.dataset.window;
-        await loadSightings();
-        fitTrail();
+        clearSightings();
+        try {
+          await loadSightings();
+          fitTrail();
+        } catch (err) {
+          toast(`Could not load sightings: ${err.message}`);
+        }
       });
     });
 
@@ -568,10 +645,16 @@
     bindEvents();
     try {
       await api("/api/status");
-      showApp();
-      await Promise.all([loadStatus(), loadDevices()]);
     } catch {
       showLogin();
+      return;
+    }
+    showApp();
+    const session = sessionGeneration;
+    try {
+      await Promise.all([loadStatus(), loadDevices()]);
+    } catch (err) {
+      if (session === sessionGeneration && !el("app").hidden) toast(`Could not load workspace: ${err.message}`);
     }
   }
 

@@ -787,6 +787,7 @@ private struct TrackerHeroCard: View {
                         if let sighting {
                             LiveRelativeTimeText(
                                 timestampMS: sighting.effectiveTimeMS,
+                                prefix: sighting.providerTimestampMS == nil ? "Recorded" : "Reported",
                                 font: .callout,
                                 color: TrailStyle.inkMuted,
                                 monospacedDigits: true

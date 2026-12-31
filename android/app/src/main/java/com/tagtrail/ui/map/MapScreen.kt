@@ -856,10 +856,10 @@ private fun MapHeroCard(
     }
 
     val subtitle = when {
-        sighting == null && deviceName == null -> "Discover trackers in Trackers or tap Locate Now."
+        sighting == null && deviceName == null -> "Choose a device in Trackers to see its location."
         sighting == null -> "No sightings yet. Tap Locate Now to check Find Hub."
         else -> buildString {
-            append(Formatters.relativeTime(sighting.effectiveTimeMs, nowMs))
+            append(Formatters.reportRelativeTime(sighting, nowMs))
             sighting.accuracy?.let { meters ->
                 Formatters.accuracy(meters)?.let { formatted ->
                     append(" · ")

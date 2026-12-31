@@ -56,13 +56,13 @@ data class TagTrailPalette(
     val isDark: Boolean,
 )
 
-// Survey Atlas — Vellum & Survey Ink
+// Adaptive light surfaces
 private val LightPalette = TagTrailPalette(
-    canvas = Color(0xFFF4F2ED),
-    surface = Color(0xFFFCFBFA),
-    surfaceSubtle = Color(0xFFEAE7E0),
-    border = Color(0xFFD7D2C8),
-    borderStrong = Color(0xFFBDB6A9),
+    canvas = Color(0xFFF5F5F7),
+    surface = Color(0xFFFFFFFF),
+    surfaceSubtle = Color(0xFFE8E8ED),
+    border = Color(0xFFD2D2D7),
+    borderStrong = Color(0xFFB8B8BE),
     ink = Color(0xFF171816),
     inkSecondary = Color(0xFF474A44),
     inkMuted = Color(0xFF5A5E56),
@@ -82,13 +82,13 @@ private val LightPalette = TagTrailPalette(
     isDark = false,
 )
 
-// Survey Atlas — Obsidian Chartroom
+// Adaptive dark surfaces
 private val DarkPalette = TagTrailPalette(
-    canvas = Color(0xFF121311),
-    surface = Color(0xFF1B1C19),
-    surfaceSubtle = Color(0xFF242621),
-    border = Color(0xFF31342E),
-    borderStrong = Color(0xFF454840),
+    canvas = Color(0xFF101113),
+    surface = Color(0xFF1C1C1E),
+    surfaceSubtle = Color(0xFF2C2C2E),
+    border = Color(0xFF38383A),
+    borderStrong = Color(0xFF515154),
     ink = Color(0xFFF2F0EA),
     inkSecondary = Color(0xFFADAEA5),
     inkMuted = Color(0xFF94978D),
@@ -126,10 +126,10 @@ private val LightColorScheme: ColorScheme = lightColorScheme(
     surfaceVariant = LightPalette.surfaceSubtle,
     onSurfaceVariant = LightPalette.inkSecondary,
     surfaceContainerLowest = LightPalette.surface,
-    surfaceContainerLow = Color(0xFFF8F6F2),
+    surfaceContainerLow = Color(0xFFFAFAFC),
     surfaceContainer = LightPalette.canvas,
     surfaceContainerHigh = LightPalette.surfaceSubtle,
-    surfaceContainerHighest = Color(0xFFE2DED5),
+    surfaceContainerHighest = Color(0xFFDEDEE3),
     surfaceTint = Color.Transparent,
     outline = Color(0xFF7A7E75),
     outlineVariant = LightPalette.border,
@@ -160,7 +160,7 @@ private val DarkColorScheme: ColorScheme = darkColorScheme(
     surfaceContainerLow = DarkPalette.canvas,
     surfaceContainer = DarkPalette.surface,
     surfaceContainerHigh = DarkPalette.surfaceSubtle,
-    surfaceContainerHighest = Color(0xFF2C2E28),
+    surfaceContainerHighest = Color(0xFF38383A),
     surfaceTint = Color.Transparent,
     outline = Color(0xFF6E7168),
     outlineVariant = DarkPalette.border,

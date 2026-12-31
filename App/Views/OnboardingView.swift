@@ -92,16 +92,21 @@ struct OnboardingView: View {
                     TrailBadge(size: 46)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("TagTrail")
-                            .font(.largeTitle.weight(.semibold))
-                            .tracking(-0.5)
+                            .font(.title2.weight(.semibold))
                             .foregroundStyle(TrailStyle.ink)
-                        Text("Local-first tracker cartography")
+                        Text("Your devices, in perspective")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(TrailStyle.accent)
                     }
                 }
 
-                Text("Track your Google Find Hub tags on Apple Maps with a private local history.")
+                Text("Find your things. Keep your history yours.")
+                    .font(.largeTitle.weight(.semibold))
+                    .tracking(-0.5)
+                    .foregroundStyle(TrailStyle.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("See your devices on a map and keep a private history of their reported locations.")
                     .font(.title3)
                     .foregroundStyle(TrailStyle.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -110,20 +115,20 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 0) {
                 PrivacyNoteRow(
                     symbol: "lock.doc",
-                    title: "Encrypted local credentials",
-                    detail: "Owner-only AES-256-GCM file (0600) with no macOS Keychain prompts."
+                    title: "Your credentials stay on this Mac",
+                    detail: "Saved locally in an encrypted, owner-only file."
                 )
                 TrailHairline()
                 PrivacyNoteRow(
                     symbol: "internaldrive",
-                    title: "On-device history",
-                    detail: "Every sighting stays in a local SQLite database on this Mac."
+                    title: "Your history stays local",
+                    detail: "Reported locations are stored on this Mac."
                 )
                 TrailHairline()
                 PrivacyNoteRow(
                     symbol: "map",
-                    title: "Opt-in geocoding",
-                    detail: "Reverse geocoding is off until you explicitly enable it."
+                    title: "You're in control",
+                    detail: "Street address lookup is optional and off by default."
                 )
             }
 
@@ -183,13 +188,13 @@ struct OnboardingView: View {
     }
 
     private var signInCard: some View {
-        CalmCard(paddingAmount: 24, cornerRadius: 16) {
+        CalmCard(paddingAmount: 24, cornerRadius: 20) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Get started")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(TrailStyle.ink)
-                    Text("Connect Google Find Hub or explore a synthetic workspace.")
+                    Text("Connect an account, or try the app with sample data first.")
                         .font(.callout)
                         .foregroundStyle(TrailStyle.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -281,6 +286,11 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(.trailGhost)
                 .disabled(model.isBusy || model.connectionState == .loading || isEnteringDemo)
+
+                Text("Locations are reports, not continuous live tracking.")
+                    .font(.caption)
+                    .foregroundStyle(TrailStyle.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Toggle(isOn: Binding(
                     get: { model.initialGeocodingOptIn },

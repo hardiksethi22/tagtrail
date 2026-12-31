@@ -238,7 +238,7 @@ private fun OnboardingBrandColumn(
                     color = palette.ink,
                 )
                 Text(
-                    text = "Find Hub for Android",
+                    text = "Your devices, in perspective",
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.accent,
                 )
@@ -247,12 +247,12 @@ private fun OnboardingBrandColumn(
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "Your trackers, clearly mapped",
+                text = "Find your things. Keep your history yours.",
                 style = MaterialTheme.typography.displaySmall,
                 color = palette.ink,
             )
             Text(
-                text = "View Google Find Hub sightings on a calm map with a searchable local history stored on your device using SQLite and Android Keystore.",
+                text = "See reported locations from your Google Find Hub devices and keep a searchable history on your phone.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = palette.inkSecondary,
             )
@@ -261,15 +261,15 @@ private fun OnboardingBrandColumn(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GuaranteeItem(
                 icon = Icons.Outlined.Lock,
-                text = "Credentials stay encrypted in Android Keystore — TagTrail never sees your password.",
+                text = "Saved credentials are encrypted using Android Keystore.",
             )
             GuaranteeItem(
                 icon = Icons.Outlined.Map,
-                text = "Live sightings, accuracy readouts, and chronological trails on clean light and dark basemaps.",
+                text = "See reported locations and accuracy where available. This is not continuous live tracking.",
             )
             GuaranteeItem(
                 icon = Icons.Outlined.Shield,
-                text = "Sighting history remains local in SQLite with no TagTrail cloud or analytics.",
+                text = "Your sighting history stays on this device.",
             )
         }
 

@@ -8,6 +8,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object Formatters {
+    fun reportRelativeTime(sighting: Sighting, nowMs: Long = System.currentTimeMillis()): String {
+        val prefix = if (sighting.providerTimestampMs == null) "Recorded" else "Reported"
+        return "$prefix ${relativeTime(sighting.effectiveTimeMs, nowMs)}"
+    }
+
     fun relativeTime(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
         val deltaMs = nowMs - epochMs
         val absDeltaMs = if (deltaMs == Long.MIN_VALUE) Long.MAX_VALUE else abs(deltaMs)

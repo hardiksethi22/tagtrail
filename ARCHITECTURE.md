@@ -65,13 +65,11 @@ Views under `App/Views/` observe one `@Observable @MainActor AppModel`
 only ephemeral presentation state. They never open SQLite, credential storage,
 or the worker directly.
 
-[`TagTrailTheme.swift`](App/Views/TagTrailTheme.swift) implements the **Calm
-Cartography** light/dark minimalist system: neutral `#F8F9FA` / `#0E1116`
-canvases, `#FFFFFF` / `#161B22` surfaces, `#E2E6EA` / `#2A323D` hairlines, a
-single `#0F766E` / `#2DD4BF` teal accent, WCAG AA contrast across every state,
-`tabular-nums` / `monospacedDigit()` for coordinates and timestamps, and zero
-idle looping glow/blur animations. Critically damped state transitions honor
-Reduce Motion.
+[`TagTrailTheme.swift`](App/Views/TagTrailTheme.swift) defines adaptive light
+and dark surfaces (`#F5F5F7` / `#101113`) with a cobalt accent
+(`#1D4E89` / `#78AEFF`). Coordinates and timestamps use tabular numbers.
+Floating surfaces respect Reduce Transparency and transitions honor Reduce
+Motion.
 
 Interactive macOS capabilities wired through `AppModel`:
 

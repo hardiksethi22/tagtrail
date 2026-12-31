@@ -43,5 +43,6 @@ worker/.venv/bin/python self-host/server.py
 
 ```sh
 worker/.venv/bin/python -m unittest discover -s self-host/tests -v
+node --test self-host/tests/ui.test.cjs
 node --check self-host/static/app.js
 ```
