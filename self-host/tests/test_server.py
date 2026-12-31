@@ -214,6 +214,118 @@ class SelfHostTests(unittest.TestCase):
         payload = json.loads(mock_open.call_args[0][0].data.decode("utf-8"))
         self.assertGreater(payload["distance_meters"], 1000.0)
 
+    def test_settings_persistence_validation_and_retention(self):
+        auth = {"Authorization": "Bearer secret-test-token"}
+        code, _, raw = self._req("GET", "/api/settings", headers=auth)
+        self.assertEqual(code, 200)
+        defaults = json.loads(raw)
+        self.assertFalse(defaults["reverse_geocoding_enabled"])
+        self.assertEqual(defaults["map_style"], "standard")
+        self.assertTrue(defaults["grouped_sightings"])
+
+        code, _, _ = self._req("POST", "/api/settings", {"poll_interval_seconds": 15}, headers=auth)
+        self.assertEqual(code, 400)
+        code, _, _ = self._req("POST", "/api/settings", {"map_style": "terrain"}, headers=auth)
+        self.assertEqual(code, 400)
+
+        self.service.db.upsert_devices("google-profile", [
+            {"id": "d1", "name": "Keys", "network": "google", "kind": "tracker"},
+        ])
+        import time
+        old_ms = int(time.time() * 1000) - 40 * 86_400_000
+        new_ms = int(time.time() * 1000) - 1000
+        self.service.db.insert_sightings("d1", [
+            {"kind": "geographic", "latitude": 1.0, "longitude": 1.0, "accuracy": 5.0, "provider_timestamp_ms": old_ms, "timestamp_provenance": "provider", "source": "google-find-my"},
+            {"kind": "geographic", "latitude": 2.0, "longitude": 2.0, "accuracy": 5.0, "provider_timestamp_ms": new_ms, "timestamp_provenance": "provider", "source": "google-find-my"},
+        ], new_ms)
+
+        code, _, raw = self._req("POST", "/api/settings", {
+            "poll_interval_seconds": 300,
+            "movement_threshold_meters": 250,
+            "retention_days": 30,
+            "reverse_geocoding_enabled": True,
+            "map_style": "hybrid",
+            "grouped_sightings": False,
+        }, headers=auth)
+        self.assertEqual(code, 200)
+        saved = json.loads(raw)
+        self.assertEqual(saved["poll_interval_seconds"], 300)
+        self.assertEqual(saved["map_style"], "hybrid")
+        self.assertFalse(saved["grouped_sightings"])
+        self.assertTrue(saved["reverse_geocoding_enabled"])
+        self.assertEqual(len(self.service.db.query_sightings("d1", window="all")), 1)
+
+    def test_device_tracking_toggle(self):
+        auth = {"Authorization": "Bearer secret-test-token"}
+        code, _, _ = self._req("POST", "/api/device/tracking", {"device_id": "missing", "tracking_enabled": False}, headers=auth)
+        self.assertEqual(code, 404)
+
+        self.service.db.upsert_devices("google-profile", [
+            {"id": "d1", "name": "Keys", "network": "google", "kind": "tracker"},
+        ])
+        code, _, raw = self._req("POST", "/api/device/tracking", {"device_id": "d1", "tracking_enabled": False}, headers=auth)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)["tracking_enabled"], 0)
+        self.assertEqual(self.service.db.get_device("d1")["tracking_enabled"], 0)
+
+    def test_reverse_geocode_opt_in_and_cached(self):
+        auth = {"Authorization": "Bearer secret-test-token"}
+        code, _, raw = self._req("GET", "/api/geocode?lat=37.7749&lon=-122.4194", headers=auth)
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(raw)["disabled"])
+
+        self.service.update_settings({"reverse_geocoding_enabled": True})
+        fake_resp_bytes = json.dumps({"address": {"road": "Market St", "city": "San Francisco"}}).encode("utf-8")
+
+        class _FakeResp:
+            def read(self):
+                return fake_resp_bytes
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp()) as mock_open:
+            r1 = self.service.reverse_geocode(37.77491, -122.41941)
+            self.assertEqual(r1, {"label": "Market St, San Francisco", "cached": False})
+            r2 = self.service.reverse_geocode(37.77494, -122.41944)
+            self.assertEqual(r2, {"label": "Market St, San Francisco", "cached": True})
+            self.assertEqual(mock_open.call_count, 1)
+        code, _, raw = self._req("GET", "/api/geocode?lat=37.77491&lon=-122.41941", headers=auth)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw), {"label": "Market St, San Francisco", "cached": True})
+
+    def test_poll_stream_emits_ndjson_progress_and_result(self):
+        auth = {"Authorization": "Bearer secret-test-token"}
+        self.service.db.upsert_devices("apple-profile", [
+            {"id": "icloud:s1", "name": "iPhone", "network": "apple", "kind": "phone"},
+        ])
+
+        def fake_adapter(req, on_progress=None):
+            if on_progress:
+                on_progress("fcm-connecting")
+                on_progress("push-received")
+            return {
+                "sightings": [{
+                    "kind": "geographic", "latitude": 37.7749, "longitude": -122.4194,
+                    "accuracy": 10.0, "provider_timestamp_ms": 1_760_000_000_000,
+                    "timestamp_provenance": "provider", "source": "apple-find-my",
+                }],
+                "rejected_count": 0,
+            }
+
+        with patch.object(self.service, "_run_apple_adapter", side_effect=fake_adapter):
+            code, headers, raw = self._req("POST", "/api/poll/stream", {"device_id": "icloud:s1"}, headers=auth)
+        self.assertEqual(code, 200)
+        self.assertIn("application/x-ndjson", headers.get("Content-Type", ""))
+        events = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+        self.assertEqual(events[0], {"event": "progress", "stage": "fcm-connecting"})
+        self.assertEqual(events[1], {"event": "progress", "stage": "push-received"})
+        self.assertEqual(events[2], {"event": "result", "inserted": 1, "rejected_count": 0})
+        dev = self.service.db.get_device("icloud:s1")
+        self.assertIsNotNone(dev["last_success_ms"])
+        self.assertIsNone(dev["last_error"])
+
 
 if __name__ == "__main__":
     unittest.main()

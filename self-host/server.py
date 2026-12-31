@@ -156,7 +156,9 @@ class TrailDatabase:
                     network TEXT NOT NULL,
                     kind TEXT NOT NULL DEFAULT 'tracker',
                     tracking_enabled INTEGER NOT NULL DEFAULT 1,
-                    last_polled_ms INTEGER
+                    last_polled_ms INTEGER,
+                    last_success_ms INTEGER,
+                    last_error TEXT
                 );
                 CREATE TABLE IF NOT EXISTS sightings (
                     id TEXT PRIMARY KEY,
@@ -174,8 +176,22 @@ class TrailDatabase:
                 );
                 CREATE INDEX IF NOT EXISTS idx_sightings_device_time
                     ON sightings(device_id, COALESCE(provider_timestamp_ms, ingested_at_ms));
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS geocode_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    fetched_at_ms INTEGER NOT NULL
+                );
                 """
             )
+            cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()}
+            if "last_success_ms" not in cols:
+                self._conn.execute("ALTER TABLE devices ADD COLUMN last_success_ms INTEGER")
+            if "last_error" not in cols:
+                self._conn.execute("ALTER TABLE devices ADD COLUMN last_error TEXT")
             self._conn.commit()
         try:
             os.chmod(db_path, 0o600)
@@ -215,7 +231,8 @@ class TrailDatabase:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT d.id, d.profile_id, d.name, d.network, d.kind, d.tracking_enabled, d.last_polled_ms,
+                SELECT d.id, d.profile_id, d.name, d.network, d.kind, d.tracking_enabled,
+                       d.last_polled_ms, d.last_success_ms, d.last_error,
                        s.latitude, s.longitude, s.accuracy, s.semantic_label,
                        COALESCE(s.provider_timestamp_ms, s.ingested_at_ms) AS latest_time_ms,
                        s.provider_timestamp_ms AS latest_provider_timestamp_ms,
@@ -237,10 +254,77 @@ class TrailDatabase:
             row = self._conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
         return dict(row) if row else None
 
-    def mark_polled(self, device_id: str, now_ms: int) -> None:
+    def mark_polled(self, device_id: str, now_ms: int, *, success: bool = True, error: str | None = None) -> None:
         with self._lock:
-            self._conn.execute("UPDATE devices SET last_polled_ms = ? WHERE id = ?", (now_ms, device_id))
+            if success:
+                self._conn.execute(
+                    "UPDATE devices SET last_polled_ms = ?, last_success_ms = ?, last_error = NULL WHERE id = ?",
+                    (now_ms, now_ms, device_id),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE devices SET last_polled_ms = ?, last_error = ? WHERE id = ?",
+                    (now_ms, (error or "poll-failed")[:120], device_id),
+                )
             self._conn.commit()
+
+    def set_device_tracking(self, device_id: str, enabled: bool) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE devices SET tracking_enabled = ? WHERE id = ?",
+                (1 if enabled else 0, device_id),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def get_settings_raw(self) -> dict[str, Any]:
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM settings").fetchall()
+        out: dict[str, Any] = {}
+        for row in rows:
+            try:
+                out[row["key"]] = json.loads(row["value"])
+            except Exception:
+                pass
+        return out
+
+    def save_settings_raw(self, values: dict[str, Any]) -> None:
+        with self._lock:
+            for k, v in values.items():
+                self._conn.execute(
+                    "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (k, json.dumps(v)),
+                )
+            self._conn.commit()
+
+    def get_geocode_cache(self, cache_key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT label FROM geocode_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+        return str(row["label"]) if row else None
+
+    def set_geocode_cache(self, cache_key: str, label: str, now_ms: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO geocode_cache(cache_key, label, fetched_at_ms)
+                VALUES (?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET label = excluded.label, fetched_at_ms = excluded.fetched_at_ms
+                """,
+                (cache_key, label, now_ms),
+            )
+            self._conn.commit()
+
+    def prune_sightings_older_than(self, cutoff_ms: int) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM sightings WHERE COALESCE(provider_timestamp_ms, ingested_at_ms) < ?",
+                (cutoff_ms,),
+            )
+            self._conn.commit()
+            return cur.rowcount
 
     def _sighting_id(self, device_id: str, sighting: dict[str, Any]) -> str:
         parts = [
@@ -386,14 +470,26 @@ class TagTrailService:
         self.poll_interval_seconds = max(0, poll_interval_seconds)
         self.webhook_url = (webhook_url or "").strip() or None
         self.movement_threshold_m = max(20.0, movement_threshold_m)
+        saved = self.db.get_settings_raw()
+        if "poll_interval_seconds" in saved:
+            self.poll_interval_seconds = max(0, int(saved["poll_interval_seconds"]))
+        if "movement_threshold_meters" in saved:
+            self.movement_threshold_m = max(20.0, float(saved["movement_threshold_meters"]))
+        self.retention_days = max(0, int(saved.get("retention_days") or 0))
+        self.reverse_geocoding_enabled = bool(saved.get("reverse_geocoding_enabled", False))
+        raw_style = str(saved.get("map_style") or "standard")
+        self.map_style = raw_style if raw_style in ("standard", "imagery", "hybrid") else "standard"
+        self.grouped_sightings = bool(saved.get("grouped_sightings", True))
         self._sessions: dict[str, float] = {}
         self._session_lock = threading.Lock()
         self._poll_lock = threading.Lock()
+        self._geocode_lock = threading.Lock()
+        self._last_geocode_ts = 0.0
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         if self.poll_interval_seconds > 0:
-            self._scheduler_thread = threading.Thread(target=self._scheduler_loop, daemon=True)
-            self._scheduler_thread.start()
+            self._ensure_scheduler_running()
 
     def _resolve_access_token(self, explicit: str | None) -> str:
         if explicit and explicit.strip():
@@ -408,8 +504,121 @@ class TagTrailService:
         _logger.warning("Generated self-host access token stored in %s (0600).", token_file)
         return generated
 
+    def _ensure_scheduler_running(self) -> None:
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            return
+        self._scheduler_thread = threading.Thread(target=self._scheduler_loop, daemon=True)
+        self._scheduler_thread.start()
+
+    def get_settings(self) -> dict[str, Any]:
+        return {
+            "poll_interval_seconds": self.poll_interval_seconds,
+            "movement_threshold_meters": self.movement_threshold_m,
+            "retention_days": self.retention_days,
+            "reverse_geocoding_enabled": self.reverse_geocoding_enabled,
+            "map_style": self.map_style,
+            "grouped_sightings": self.grouped_sightings,
+            "webhook_configured": bool(self.webhook_url),
+        }
+
+    def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        updates: dict[str, Any] = {}
+        if "poll_interval_seconds" in patch:
+            val = int(patch["poll_interval_seconds"])
+            if val != 0 and not (60 <= val <= 86400):
+                raise ValueError("Poll interval must be 0 (off) or between 60 and 86400 seconds.")
+            self.poll_interval_seconds = val
+            updates["poll_interval_seconds"] = val
+        if "movement_threshold_meters" in patch:
+            val_f = float(patch["movement_threshold_meters"])
+            if not (math.isfinite(val_f) and 20.0 <= val_f <= 10000.0):
+                raise ValueError("Movement threshold must be between 20 and 10000 meters.")
+            self.movement_threshold_m = val_f
+            updates["movement_threshold_meters"] = val_f
+        if "retention_days" in patch:
+            val_r = int(patch["retention_days"])
+            if not (0 <= val_r <= 3650):
+                raise ValueError("Retention days must be 0 (keep forever) or between 1 and 3650.")
+            self.retention_days = val_r
+            updates["retention_days"] = val_r
+        if "reverse_geocoding_enabled" in patch:
+            self.reverse_geocoding_enabled = bool(patch["reverse_geocoding_enabled"])
+            updates["reverse_geocoding_enabled"] = self.reverse_geocoding_enabled
+        if "map_style" in patch:
+            style = str(patch["map_style"])
+            if style not in ("standard", "imagery", "hybrid"):
+                raise ValueError("Map style must be standard, imagery, or hybrid.")
+            self.map_style = style
+            updates["map_style"] = style
+        if "grouped_sightings" in patch:
+            self.grouped_sightings = bool(patch["grouped_sightings"])
+            updates["grouped_sightings"] = self.grouped_sightings
+        if updates:
+            self.db.save_settings_raw(updates)
+        if self.retention_days > 0:
+            cutoff_ms = int(time.time() * 1000) - self.retention_days * 86_400_000
+            self.db.prune_sightings_older_than(cutoff_ms)
+        if self.poll_interval_seconds > 0:
+            self._ensure_scheduler_running()
+        self._wake_event.set()
+        return self.get_settings()
+
+    def set_device_tracking(self, device_id: str, enabled: bool) -> dict[str, Any]:
+        if not device_id:
+            raise ValueError("Missing device_id.")
+        if not self.db.set_device_tracking(device_id, enabled):
+            raise KeyError("Device not found.")
+        return {"ok": True, "device_id": device_id, "tracking_enabled": 1 if enabled else 0}
+
+    def reverse_geocode(self, lat: float, lon: float) -> dict[str, Any]:
+        if not self.reverse_geocoding_enabled:
+            return {"disabled": True, "label": None}
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError("Invalid coordinates.")
+        cache_key = f"{lat:.4f},{lon:.4f}"
+        cached = self.db.get_geocode_cache(cache_key)
+        if cached is not None:
+            return {"label": cached, "cached": True}
+        with self._geocode_lock:
+            cached = self.db.get_geocode_cache(cache_key)
+            if cached is not None:
+                return {"label": cached, "cached": True}
+            wait = 1.1 - (time.monotonic() - self._last_geocode_ts)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_geocode_ts = time.monotonic()
+            qs = urllib.parse.urlencode({
+                "format": "jsonv2",
+                "lat": f"{lat:.4f}",
+                "lon": f"{lon:.4f}",
+                "zoom": "17",
+                "addressdetails": "1",
+            })
+            req = urllib.request.Request(
+                f"https://nominatim.openstreetmap.org/reverse?{qs}",
+                headers={"User-Agent": "TagTrail-SelfHost/0.3.1 (personal tracker)"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        addr = data.get("address") if isinstance(data, dict) else None
+        label = ""
+        if isinstance(addr, dict):
+            parts = [
+                addr.get("road") or addr.get("pedestrian") or addr.get("amenity") or addr.get("neighbourhood"),
+                addr.get("suburb") or addr.get("city_district") or addr.get("city") or addr.get("town") or addr.get("village"),
+            ]
+            label = ", ".join(p for p in parts if isinstance(p, str) and p.strip())
+        if not label and isinstance(data, dict):
+            raw = str(data.get("display_name") or "").strip()
+            label = ", ".join(part.strip() for part in raw.split(",")[:3] if part.strip())
+        if not label:
+            label = cache_key
+        self.db.set_geocode_cache(cache_key, label, int(time.time() * 1000))
+        return {"label": label, "cached": False}
+
     def close(self) -> None:
         self._stop_event.set()
+        self._wake_event.set()
         if self._scheduler_thread:
             self._scheduler_thread.join(timeout=2)
         self.db.close()
@@ -460,15 +669,20 @@ class TagTrailService:
             ],
             "poll_interval_seconds": self.poll_interval_seconds,
             "webhook_configured": bool(self.webhook_url),
+            "settings": self.get_settings(),
         }
 
-    def _run_google_adapter(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _run_google_adapter(self, request: dict[str, Any], on_progress: Any = None) -> dict[str, Any]:
         from worker.adapter import GoogleAdapter
         updated: dict[str, Any] = {}
 
         def emit(event: str, payload: Any = None, **fields: Any) -> None:
             if event == "credential_update" and "credential_bundle" in fields:
                 updated["bundle"] = fields["credential_bundle"]
+            elif event == "progress" and callable(on_progress):
+                stage = payload.get("stage") if isinstance(payload, dict) else None
+                if isinstance(stage, str) and stage:
+                    on_progress(stage)
 
         adapter = GoogleAdapter(request, emit, time.monotonic() + 45)
         try:
@@ -493,13 +707,17 @@ class TagTrailService:
         if session_only:
             self.store.save_json("apple_session", session_only)
 
-    def _run_apple_adapter(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _run_apple_adapter(self, request: dict[str, Any], on_progress: Any = None) -> dict[str, Any]:
         from worker.apple_adapter import AppleAdapter
         updated: dict[str, Any] = {}
 
         def emit(event: str, payload: Any = None, **fields: Any) -> None:
             if event == "credential_update" and "credential_bundle" in fields:
                 updated["bundle"] = fields["credential_bundle"]
+            elif event == "progress" and callable(on_progress):
+                stage = payload.get("stage") if isinstance(payload, dict) else None
+                if isinstance(stage, str) and stage:
+                    on_progress(stage)
 
         anisette_path = self.data_dir / "apple-anisette.bin"
         adapter = AppleAdapter(request, emit, time.monotonic() + 60, anisette_libs_path=anisette_path)
@@ -602,30 +820,48 @@ class TagTrailService:
         self.db.upsert_devices("apple-profile", items)
         return items
 
-    def poll_device(self, device_id: str) -> dict[str, Any]:
+    def poll_device(self, device_id: str, on_progress: Any = None) -> dict[str, Any]:
         device = self.db.get_device(device_id)
         if not device:
             raise KeyError("Device not found.")
         with self._poll_lock:
             now_ms = int(time.time() * 1000)
-            if device["profile_id"] == "apple-profile":
-                res = self._run_apple_adapter({
-                    "command": "poll",
-                    "device_id": device_id,
-                    "credential_bundle": self._apple_bundle(),
-                })
-            else:
-                bundle = self.store.load_json("google")
-                if not isinstance(bundle, dict):
-                    raise RuntimeError("Google account not connected.")
-                res = self._run_google_adapter({
-                    "command": "poll",
-                    "device_id": device_id,
-                    "credential_bundle": bundle,
-                })
+            try:
+                if device["profile_id"] == "apple-profile":
+                    req = {
+                        "command": "poll",
+                        "device_id": device_id,
+                        "credential_bundle": self._apple_bundle(),
+                    }
+                    res = (
+                        self._run_apple_adapter(req, on_progress=on_progress)
+                        if on_progress is not None
+                        else self._run_apple_adapter(req)
+                    )
+                else:
+                    bundle = self.store.load_json("google")
+                    if not isinstance(bundle, dict):
+                        raise RuntimeError("Google account not connected.")
+                    req = {
+                        "command": "poll",
+                        "device_id": device_id,
+                        "credential_bundle": bundle,
+                    }
+                    res = (
+                        self._run_google_adapter(req, on_progress=on_progress)
+                        if on_progress is not None
+                        else self._run_google_adapter(req)
+                    )
+            except Exception as exc:
+                code = getattr(exc, "code", type(exc).__name__)
+                self.db.mark_polled(device_id, now_ms, success=False, error=str(code))
+                raise
             sightings = res.get("sightings") or []
             inserted, prev_geo = self.db.insert_sightings(device_id, sightings, now_ms)
-            self.db.mark_polled(device_id, now_ms)
+            self.db.mark_polled(device_id, now_ms, success=True)
+            if self.retention_days > 0:
+                cutoff_ms = now_ms - self.retention_days * 86_400_000
+                self.db.prune_sightings_older_than(cutoff_ms)
             if inserted > 0 and prev_geo and self.webhook_url:
                 self._maybe_notify_movement(device, prev_geo, sightings)
             return {"inserted": inserted, "rejected_count": int(res.get("rejected_count") or 0)}
@@ -710,10 +946,19 @@ class TagTrailService:
             _logger.warning("Movement webhook failed: %s", type(exc).__name__)
 
     def _scheduler_loop(self) -> None:
-        while not self._stop_event.wait(self.poll_interval_seconds):
+        while not self._stop_event.is_set():
+            interval = self.poll_interval_seconds
+            if interval <= 0:
+                self._wake_event.wait(timeout=30)
+                self._wake_event.clear()
+                continue
+            woke = self._wake_event.wait(timeout=interval)
+            self._wake_event.clear()
+            if woke or self._stop_event.is_set() or self.poll_interval_seconds <= 0:
+                continue
             for dev in self.db.list_devices():
-                if self._stop_event.is_set():
-                    return
+                if self._stop_event.is_set() or self.poll_interval_seconds <= 0:
+                    break
                 if not dev.get("tracking_enabled"):
                     continue
                 try:
@@ -810,6 +1055,21 @@ def make_handler(service: TagTrailService) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/status":
                     self._send_json(200, service.status_summary())
                     return
+                if path == "/api/settings":
+                    self._send_json(200, service.get_settings())
+                    return
+                if path == "/api/geocode":
+                    raw_lat = (qs.get("lat") or [""])[0]
+                    raw_lon = (qs.get("lon") or [""])[0]
+                    try:
+                        lat, lon = float(raw_lat), float(raw_lon)
+                        result = service.reverse_geocode(lat, lon)
+                        self._send_json(200, result)
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    except Exception:
+                        self._send_json(502, {"error": "geocode-unavailable"})
+                    return
                 if path == "/api/devices":
                     self._send_json(200, {"devices": service.db.list_devices()})
                     return
@@ -893,6 +1153,45 @@ def make_handler(service: TagTrailService) -> type[BaseHTTPRequestHandler]:
                     self._send_json(200, {"ok": True})
                 elif path == "/api/poll":
                     self._send_json(200, service.poll_device(str(body.get("device_id") or "")))
+                elif path == "/api/poll/stream":
+                    device_id = str(body.get("device_id") or "")
+                    if not service.db.get_device(device_id):
+                        self._send_json(404, {"error": "device-not-found"})
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+
+                    def write_event(obj: dict[str, Any]) -> None:
+                        line = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+                        self.wfile.write(line)
+                        self.wfile.flush()
+
+                    try:
+                        result = service.poll_device(
+                            device_id,
+                            on_progress=lambda stage: write_event({"event": "progress", "stage": stage}),
+                        )
+                        write_event({"event": "result", **result})
+                    except Exception as exc:
+                        code = getattr(exc, "code", type(exc).__name__)
+                        try:
+                            write_event({"event": "error", "error": str(code)})
+                        except OSError:
+                            pass
+                elif path == "/api/settings":
+                    self._send_json(200, service.update_settings(body))
+                elif path == "/api/device/tracking":
+                    self._send_json(
+                        200,
+                        service.set_device_tracking(
+                            str(body.get("device_id") or ""),
+                            bool(body.get("tracking_enabled", True)),
+                        ),
+                    )
                 elif path == "/api/sound/start":
                     self._send_json(200, service.start_sound(str(body.get("device_id") or "")))
                 elif path == "/api/sound/stop":

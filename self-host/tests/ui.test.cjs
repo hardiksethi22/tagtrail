@@ -50,10 +50,20 @@ async function openDashboard(fetch, options = {}) {
     pill.setAttribute("aria-pressed", window === "24h");
     return pill;
   });
+  const stylePills = ["standard", "imagery", "hybrid"].map((mapStyle) => {
+    const pill = element(`style-${mapStyle}`);
+    pill.dataset = { mapStyle };
+    pill.setAttribute("aria-pressed", mapStyle === "standard");
+    return pill;
+  });
   const document = {
     getElementById: element,
     createElement: () => new Element(),
-    querySelectorAll: (selector) => selector === ".window-pills .pill" ? pills : [],
+    querySelectorAll: (selector) => {
+      if (selector === ".window-pills .pill") return pills;
+      if (selector === ".style-pills .pill") return stylePills;
+      return [];
+    },
     documentElement: {},
   };
   const window = {
@@ -64,7 +74,7 @@ async function openDashboard(fetch, options = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8");
   vm.runInNewContext(source, {
     document, window, fetch, Image: class {}, getComputedStyle: () => ({ getPropertyValue: () => "" }),
-    setTimeout: () => 42, clearTimeout: (id) => clearedTimers.push(id), console, Date, Math, Number, Map, Promise,
+    setTimeout: () => 42, clearTimeout: (id) => clearedTimers.push(id), console, Date, Math, Number, Map, Set, Promise,
   });
   await new Promise(setImmediate);
   element.drawCalls = drawCalls;
@@ -388,4 +398,58 @@ test("color scheme changes redraw the canvas map", async () => {
   const drawsBefore = element.drawCalls.length;
   onChange();
   assert.equal(element.drawCalls.length, drawsBefore + 1);
+});
+
+test("grouped vs raw mode collapses close sightings with known accuracy", async () => {
+  const base = 1700000000000;
+  const sightings = [
+    { id: "s3", kind: "geographic", latitude: 37.7749, longitude: -122.4194, accuracy: 20, provider_timestamp_ms: base + 120000, ingested_at_ms: base + 120000 },
+    { id: "s2", kind: "geographic", latitude: 37.77491, longitude: -122.4194, accuracy: 20, provider_timestamp_ms: base + 60000, ingested_at_ms: base + 60000 },
+    { id: "s1", kind: "geographic", latitude: 37.7749, longitude: -122.4194, accuracy: null, provider_timestamp_ms: base, ingested_at_ms: base },
+  ];
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({ apple_accessories: [], settings: { grouped_sightings: true } });
+    if (url === "/api/devices") return response({ devices: [{ id: "a", name: "Keys", network: "google", kind: "tracker", profile_id: "google" }] });
+    if (url.startsWith("/api/sightings")) return response({ sightings });
+    if (url === "/api/settings") return response({ grouped_sightings: false });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  assert.equal(element("sighting-list").children.length, 2);
+  assert.match(element("sighting-list").children[0].children[0].textContent, /\(2\)/);
+  element("mode-raw").handlers.click();
+  assert.equal(element("sighting-list").children.length, 3);
+});
+
+test("search filters sightings and clicking a row updates inspector", async () => {
+  const base = 1700000000000;
+  const sightings = [
+    { id: "s2", kind: "semantic", semantic_label: "Home Desk", provider_timestamp_ms: base + 60000, ingested_at_ms: base + 60000, source: "google-find-my" },
+    { id: "s1", kind: "geographic", latitude: 12.34567, longitude: 77.65432, accuracy: 15, provider_timestamp_ms: base, ingested_at_ms: base, source: "google-find-my" },
+  ];
+  const element = await openDashboard(async (url) => {
+    if (url === "/api/status") return response({ apple_accessories: [] });
+    if (url === "/api/devices") return response({ devices: [{ id: "a", name: "Keys", network: "google", kind: "tracker", profile_id: "google" }] });
+    if (url.startsWith("/api/sightings")) return response({ sightings });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  element("sighting-search").handlers.input({ target: { value: "home" } });
+  assert.equal(element("sighting-list").children.length, 1);
+  assert.equal(element("sighting-list").children[0].children[0].textContent, "Home Desk");
+  element("sighting-list").children[0].handlers.click();
+  assert.match(element("inspector-body").children[0].children[1].textContent, /Home Desk/);
+});
+
+test("map style switching persists via settings and updates attribution", async () => {
+  const posted = [];
+  const element = await openDashboard(async (url, opts) => {
+    if (url === "/api/status") return response({ apple_accessories: [] });
+    if (url === "/api/devices") return response({ devices: [] });
+    if (url === "/api/settings") { posted.push(JSON.parse(opts.body)); return response({ map_style: "imagery" }); }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  element("style-imagery").handlers.click();
+  assert.equal(element("style-imagery").getAttribute("aria-pressed"), "true");
+  assert.equal(element("style-standard").getAttribute("aria-pressed"), "false");
+  assert.match(element("map-attribution").textContent, /Esri/);
+  assert.deepEqual(posted, [{ map_style: "imagery" }]);
 });
