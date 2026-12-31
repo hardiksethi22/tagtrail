@@ -5,7 +5,7 @@
 
 Local-first **macOS**, **Android**, and **self-hosted** apps for authorized **Google Find Hub trackers**, **Android phones**, **iPhones**, and **official AirTags** — recording evidence-preserving trails, relaying Play/Stop Sound commands, and sending movement alerts with zero hosted backend.
 
-**[Live Interactive Demo](https://hardiksethi22.github.io/tagtrail/)** · **[Latest Release (v0.3.0)](https://github.com/hardiksethi22/tagtrail/releases/tag/v0.3.0)** · **[Self-Host Guide](self-host/README.md)** · **[Security](SECURITY.md)**
+**[Live Interactive Demo](https://hardiksethi22.github.io/tagtrail/)** · **[Latest Release (v0.3.1)](https://github.com/hardiksethi22/tagtrail/releases/tag/v0.3.1)** · **[Self-Host Guide](self-host/README.md)** · **[Security](SECURITY.md)**
 
 ## Screenshots
 
@@ -80,7 +80,7 @@ brew install --cask tagtrail
 
 ### macOS direct DMG / ZIP
 
-1. Download `TagTrail-0.3.0-macos-arm64.dmg` (or `.zip`) from [GitHub Releases](https://github.com/hardiksethi22/tagtrail/releases/latest) or the [project website](https://hardiksethi22.github.io/tagtrail/).
+1. Download `TagTrail-0.3.1-macos-arm64.dmg` (or `.zip`) from [GitHub Releases](https://github.com/hardiksethi22/tagtrail/releases/latest) or the [project website](https://hardiksethi22.github.io/tagtrail/).
 2. Drag **TagTrail.app** into `/Applications`.
 3. Because public builds are **ad-hoc signed** without an Apple Developer ID, allow the first launch by right-clicking **TagTrail.app** → **Open** (or in **System Settings → Privacy & Security**), or run:
 
@@ -90,7 +90,7 @@ xattr -dr com.apple.quarantine "/Applications/TagTrail.app"
 
 ### Android APK (Android 8.0+, API 26+)
 
-1. Download `TagTrail-0.3.0-android.apk` from [GitHub Releases](https://github.com/hardiksethi22/tagtrail/releases/latest).
+1. Download `TagTrail-0.3.1-android.apk` from [GitHub Releases](https://github.com/hardiksethi22/tagtrail/releases/latest).
 2. Open the APK on your device and approve unknown-apps installation when prompted. Release notes indicate whether the build is signed with a release keystore or debug-signed.
 3. Verify any downloaded asset against the `SHA256SUMS.txt` attached to the release.
 

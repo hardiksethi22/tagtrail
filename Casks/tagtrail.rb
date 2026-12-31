@@ -1,5 +1,5 @@
 cask "tagtrail" do
-  version "0.3.0"
+  version "0.3.1"
   # Placeholder until release automation runs scripts/update-homebrew-cask.py with the exact archive SHA-256.
   sha256 :no_check
 

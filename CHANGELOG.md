@@ -2,6 +2,13 @@
 
 All notable changes to TagTrail are documented in this file.
 
+## [0.3.1] - 2026-12-31
+
+### Fixed
+- **Android Google Sign-In redirects & bridge parity:** Allowed HTTPS port 443 Google and regional auth domains (e.g., `accounts.google.co.in`, `myaccount.google.co.in`, `accounts.google.com.*`, `*.accounts.google.com`, `google.com`, `www.google.com`, `ogs.google.com`, `consent.youtube.com`) in `GoogleSignInScreen.kt` while keeping spoofed/non-HTTPS hosts blocked, and matched macOS's `window.mm` bridge origin allowlist (`accounts.google.com`, `*.accounts.google.com`, `myaccount.google.com`, `*.myaccount.google.com`).
+- **Android `oauth_token` cookie capture & TLS/load error visibility:** Skipped leading empty `oauth_token=` cookies, stripped optional quotes, added path-specific `OAUTH_COOKIE_URLS` (`/EmbeddedSetup`, `/o/android/auth`), canceled TLS errors explicitly with a clear message (`onReceivedSslError`), and added host/error context in `onReceivedError`.
+- **Android auth error parsing & redacted diagnostics:** `GpsOAuthClient` now reads bounded HTTP 401/403 bodies so Google's `Error=` codes (`BadAuthentication`, `NeedsBrowser`, `RateLimitExceeded`, etc.) are classified properly, and interactive sign-in failures in `TagTrailRepository` now surface safe redacted stage and error tokens (never tokens, emails, cookies, keys, or Android IDs).
+
 ## [0.3.0] - 2026-12-29
 
 ### Added
